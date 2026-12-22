@@ -95,6 +95,25 @@ jobs:
           restore-keys: |
             sonar-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Set up Node.js
+        # v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+
+      - name: Create coverage directory
+        run: mkdir -p coverage
+
+      # Node 24 emits LCOV for SonarQube. The Windows verify job runs the
+      # plain `npm test` script, so this job generates its own report. Tests
+      # currently cover the build tooling only, not the extension source.
+      - name: Run tests with coverage
+        run: >-
+          node --experimental-test-coverage
+          --test-reporter=lcov
+          --test-reporter-destination=coverage/lcov.info
+          --test "tests/*.test.js"
+
       - name: SonarQube scan
         # v8.5.1
         uses: "SonarSource/sonarqube-scan-action@\

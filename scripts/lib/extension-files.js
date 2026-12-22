@@ -43,7 +43,9 @@ const ALLOWED = new Set(EXTENSION_FILES);
  * introduce locale-dependent ordering we do not want here.
  */
 function compareRefs(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
 }
 
 /**
