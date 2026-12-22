@@ -1,145 +1,96 @@
 # Zebra Stripes
 
-Zebra Stripes is a browser extension that adds alternating row colors to
-tables inside a page's `<main>` element. Its settings popup has global defaults and
-per-site overrides, plus JSON export/import of settings.
+Zebra Stripes is a small browser extension that makes tables easier to read by
+adding subtle, alternating row colors to tables inside a page's `<main>`
+element. The stripes are tinted from the site's own theme colors, so they blend
+in instead of clashing with the page.
 
-The extension targets **Chrome** and **desktop Firefox 140 or later**, using
-Manifest V3 and sharing the same source and assets. The Chrome version is
-available on the [Chrome Web Store](https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc).
-The Firefox build is available for local testing and is not listed on Mozilla
-Add-ons.
+The extension is available on the [Chrome Web Store](https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc).
+A Firefox desktop build also exists, but it is intended for temporary and local
+testing only (see below).
 
 ## Features
 
-- Alternating row colors for `<table>` body rows, tinted from the site's own
-  theme colors so striping stays subtle on each page.
-- Hover row highlight and optional hover outline.
-- Global on/off and per-host overrides, configurable from the extension popup.
-- Settings stored in the browser's extension storage; export and import to a JSON file,
-  plus full reset from the popup.
+- Alternating row colors for table body rows, tinted from the page's own
+  theme so striping stays subtle.
+- Hover highlight on table rows, with an optional hover outline.
+- One global on/off switch, plus per-site overrides you control from the
+  extension popup.
+- Settings saved in your browser's extension storage, with JSON export and
+  import so you can move your settings between machines or profiles, and a full
+  reset from the popup.
 
-## Browser permissions
+## Installing in Chrome
 
-- **Site access:** the content script runs on HTTP and HTTPS pages to apply
-  the table styles.
-- **Tabs:** the popup reads the active tab's hostname to choose its override.
-- **Storage:** The browser stores the extension's defaults and per-site settings.
-  Exported settings can include hostnames; review the file before sharing it.
+1. Open the extension page on the
+   [Chrome Web Store](https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc).
+2. Click **Add to Chrome** and confirm.
+3. Pin the extension to your toolbar so the popup is easy to reach.
 
-## Requirements
+## Installing in Firefox (testing only)
 
-- Node.js 24 LTS (npm included).
-- Chrome or desktop Firefox 140+ for local testing.
+Zebra Stripes for Firefox desktop is not listed on
+[Mozilla Add-ons](https://addons.mozilla.org/) and its package is not signed by
+Mozilla, so it is not available for normal end-user installation. A temporary
+desktop Firefox 140+ build is supported for local testing (Firefox for Android
+is not supported). Maintainers can build and load it using the instructions
+below.
 
-## Build
+## Using the extension
 
-```bash
-npm run build          # stages Chrome into dist/chrome
-npm run build:firefox  # stages Firefox into dist/firefox
-npm test              # checks both targets
-```
+Open the popup from the toolbar icon to configure:
 
-No dependency installation is needed. Chrome keeps the root manifest
-unchanged; Firefox adds the Gecko settings from `config/firefox.json`.
+- **Enable Zebra Stripes** — turns striping on or off globally.
+- **Even row variation** — how strongly even rows are tinted (0–30%).
+- **Hover variation** — how strongly a hovered row is tinted (0–40%).
+- **Hover row outline** — adds a subtle outline to hovered rows.
+- **This site** — per-host overrides that beat the defaults above; use **Reset
+  this site to default** to clear them.
 
-## Installing in Chrome (development)
+Changes apply live, without reloading the page.
 
-1. Run `npm run build` to produce `dist/chrome/`.
-2. Open `chrome://extensions` in Chrome.
-3. Enable **Developer mode** (top right).
-4. Click **Load unpacked** and select the `dist/chrome` folder.
-5. Pin the extension to the toolbar for easy access.
+## Limitations
 
-To iterate on changes, select **Reload** on the extension card after each
-rebuild, then refresh the test page.
+- Stripes apply only to tables inside a page's `<main>` element. Tables outside
+  `<main>` are not styled.
+- The extension runs only on `http://` and `https://` pages. It does not affect
+  other pages (for example `chrome://` or `file://` pages).
 
-## Installing in Firefox (development)
+## Privacy and permissions
 
-1. Run `npm run build:firefox`.
-2. Open `about:debugging#/runtime/this-firefox` in Firefox.
-3. Select **Load Temporary Add-on** and choose `dist/firefox/manifest.json`.
-4. Open Zebra Stripes from the toolbar's Extensions menu.
+Zebra Stripes has no service or account of its own and does not send page
+content to a Zebra Stripes server. Your browser may sync extension settings
+using its built-in sync service.
 
-Temporary add-ons are removed when Firefox restarts. After rebuilding, use
-**Reload** on the add-on card and refresh the test page. If striping is missing,
-check that the extension has permission to run on the page. Firefox for Android
-is not a build target.
-
-## Release packages
-
-Run the tests and package both extensions locally with PowerShell 7:
-
-```sh
-npm test
-pwsh -NoProfile -File ./scripts/package-release.ps1
-```
-
-The script builds both targets and creates `dist/release/zebra-stripes-chrome-<version>.zip`
-and `dist/release/zebra-stripes-firefox-<version>.zip`. Each archive contains
-`manifest.json` and `LICENSE` at its root.
-
-On GitHub, CI runs tests and uploads both ZIPs for pull requests and pushes
-to `main`. It skips dependency caching because the project has no package
-dependencies or lockfile. For a GitHub release, update `version` in both
-`manifest.json` and `package.json`; pushing a matching tag such as `v0.2.5`
-builds and attaches the two ZIPs to a GitHub Release. Do not reuse published
-version tags.
-
-GitHub Actions does not submit to either browser store. For regular Firefox
-installs, submit the Firefox ZIP through the
-[AMO Developer Hub](https://addons.mozilla.org/developers/) to get it signed
-before distribution. See Mozilla's
-[signing and distribution guide](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/).
-An unsigned ZIP is for temporary testing, not end-user installation.
-
-## Smoke test
-
-After loading the extension in either browser:
-
-1. Open an HTTP or HTTPS page with an HTML table inside `<main>`.
-2. Confirm even rows show a subtle tint and odd rows keep the site's base color.
-3. Hover a row: it should highlight; the outline appears when enabled.
-4. Open the Zebra Stripes popup: adjust "Even row variation" and watch the
-   change apply live without reloading the page.
-5. Toggle a per-site override on and off; verify the site reverts to the global
-   default when the override is removed.
-6. Close and reopen the popup, then refresh the page and confirm the change persists.
-7. Use **Export settings** to save a JSON file, then **Import settings** with
-   that file on another machine/profile and confirm settings transfer.
-8. Confirm the extension works on `http://` pages, not just HTTPS.
-
-## Repository layout
-
-```
-.
-├── manifest.json          Chrome MV3 manifest (source of truth for version)
-├── popup.html             Extension popup UI
-├── popup.js               Popup logic (settings read/write, storage)
-├── popup.css              Popup styles
-├── content.js             Injected script applying striping from stored config
-├── content.css            Table striping styles (theme-aware color-mix)
-├── icons/                 Extension icons (PNG, referenced by manifest)
-├── config/firefox.json    Firefox-only manifest settings
-├── scripts/               Build tooling
-├── tests/                 Packaging checks
-├── dist/                  Generated build output (gitignored)
-└── docs/todos/            Local task tracker (ignored via docs/todos/.gitignore)
-```
-
-Both builds reference the same root source and assets. Settings sync is
-handled by the browser, not by a Zebra Stripes server. Use JSON export/import
-to move settings between browsers. Keep the Firefox add-on ID in
-`config/firefox.json` stable: Firefox uses it for signing and settings sync.
-
-## Roadmap
-
-| Item | Status |
-|------|--------|
-| Chrome MV3 extension and local build | Available |
-| Firefox desktop build | Available for temporary installation |
-| GitHub checks and tagged release ZIPs | Configured |
+- **Site access:** its content script and stylesheet run on HTTP and HTTPS pages
+  to apply table styles. They don't send page content to a Zebra Stripes server.
+- **Tabs:** the popup reads the current tab's hostname so it can show and apply
+  the per-site override.
+- **Storage:** your settings are stored in your browser's extension storage.
+  If you use Chrome with a synced account, settings may sync across your
+  signed-in devices; they are otherwise browser-profile-specific.
+- **Exports:** exported JSON files can include hostnames from your per-site
+  overrides. Review a file before sharing it.
 
 ## License
 
 Zebra Stripes is licensed under the [MIT License](LICENSE).
+
+---
+
+## For maintainers
+
+Secondary information for people building the extension from source.
+
+Prerequisites: Node.js 24 or later. No dependency installation is needed.
+
+```bash
+npm run build         # Chrome build, output in dist/chrome
+npm run build:firefox # Firefox build, output in dist/firefox
+npm test              # checks both Chrome and Firefox targets
+```
+
+To temporarily load the Firefox build, open
+`about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and
+select `dist/firefox/manifest.json`. Firefox removes temporary add-ons on
+restart. Firefox-specific build settings come from `config/firefox.json`.

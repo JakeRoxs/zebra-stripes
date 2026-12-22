@@ -46,3 +46,59 @@ jobs:
           name: zebra-stripes-release
           path: dist/release/zebra-stripes-*.zip
           if-no-files-found: error
+
+  sonarqube:
+    name: SonarQube scan
+    # Sonar credentials are not available to Dependabot, GitHub Apps, or
+    # fork PRs. Scan the protected main branch and trusted same-repository PRs.
+    # Cache only SonarScanner downloads; there is no npm dependency lockfile.
+    if: >-
+      !endsWith(github.actor, '[bot]') &&
+      (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+        (
+          github.event_name == 'pull_request' &&
+          github.base_ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.user.type != 'Bot' &&
+          github.actor != 'dependabot[bot]'
+        )
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SONAR_USER_HOME: ${{ github.workspace }}/.sonar
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Restore SonarScanner downloads
+        id: sonar-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .sonar/cache
+          key: sonar-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: |
+            sonar-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: SonarQube scan
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      - name: Save SonarScanner downloads
+        if: >-
+          success() &&
+          hashFiles('.sonar/cache/**') != '' &&
+          format('sonar-downloads-v1-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('.sonar/cache/**')) !=
+          steps.sonar-cache.outputs.cache-matched-key
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .sonar/cache
+          key: sonar-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.sonar/cache/**') }}
