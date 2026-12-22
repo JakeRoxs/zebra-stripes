@@ -24,6 +24,7 @@ const MANIFEST_NAME = 'manifest.json';
 /** Every file staged into dist/chrome, in a stable order. */
 const EXTENSION_FILES = [
   'manifest.json',
+  'shared/config.js',
   'content.js',
   'content.css',
   'popup.html',
@@ -33,6 +34,17 @@ const EXTENSION_FILES = [
 ];
 
 const ALLOWED = new Set(EXTENSION_FILES);
+
+/**
+ * Deterministic comparator for sorted reference lists. Preserves the default
+ * Array#sort() semantics (lexicographic UTF-16 code-unit order) so staged
+ * output stays byte-stable across platforms and Node versions. An explicit
+ * comparator is required (SonarQube S2871); locale-aware sorting would
+ * introduce locale-dependent ordering we do not want here.
+ */
+function compareRefs(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 /**
  * Collect local file paths referenced by the specific manifest fields that
@@ -53,7 +65,7 @@ function collectManifestRefs(manifest) {
     for (const css of script.css ?? []) add(css);
   }
 
-  return [...refs].sort();
+  return [...refs].sort(compareRefs);
 }
 
 /**
@@ -62,7 +74,7 @@ function collectManifestRefs(manifest) {
  */
 function findUnknownManifestRefs(manifest) {
   return collectManifestRefs(manifest).filter((ref) => {
-    const normalized = ref.replace(/\\/g, '/').replace(/^\.\/+/, '');
+    const normalized = ref.replaceAll('\\', '/').replace(/^\.\/+/, '');
     return !ALLOWED.has(normalized);
   });
 }
@@ -79,9 +91,9 @@ function extractHtmlRefs(html) {
     if (!base) continue;
     if (base.startsWith('#') || base.startsWith('//')) continue;
     if (/^[a-z][a-z0-9+.-]*:/i.test(base)) continue;
-    refs.add(base.replace(/\\/g, '/'));
+    refs.add(base.replaceAll('\\', '/'));
   }
-  return [...refs].sort();
+  return [...refs].sort(compareRefs);
 }
 
 /**
@@ -160,8 +172,8 @@ function validateTarget(root, target, expectedName = 'chrome') {
     try {
       stat = fs.lstatSync(p);
     } catch (err) {
-      if (err && err.code === 'ENOENT') return;
-      problems.push(`${label} could not be inspected: ${err && err.message}`);
+      if (err?.code === 'ENOENT') return;
+      problems.push(`${label} could not be inspected: ${err?.message ?? ''}`);
       return;
     }
     if (stat.isSymbolicLink()) {
@@ -171,8 +183,8 @@ function validateTarget(root, target, expectedName = 'chrome') {
     try {
       real = fs.realpathSync(p);
     } catch (err) {
-      if (err && err.code === 'ENOENT') return;
-      problems.push(`${label} could not be resolved: ${err && err.message}`);
+      if (err?.code === 'ENOENT') return;
+      problems.push(`${label} could not be resolved: ${err?.message ?? ''}`);
       return;
     }
     if (real !== rootReal && !real.startsWith(rootReal + path.sep)) {

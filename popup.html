@@ -66,12 +66,19 @@
           <button id="importConfig" type="button" class="btn">Import settings</button>
           <button id="resetAll" type="button" class="btn danger">Reset all settings</button>
         </div>
-        <input id="importFile" type="file" accept="application/json,.json" hidden />
+        <input
+          id="importFile"
+          type="file"
+          accept="application/json,.json"
+          aria-label="Import Zebra Stripes settings from a JSON file"
+          hidden
+        />
       </section>
 
       <p id="status" class="status" aria-live="polite"></p>
     </main>
 
+    <script src="shared/config.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

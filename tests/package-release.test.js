@@ -3,11 +3,13 @@
 /**
  * Focused verification for scripts/package-release.ps1.
  *
- * The positive paths run the real script against the repository and assert
- * on the produced release archives: exact entry sets, LICENSE at the archive
- * root, and the browser-specific manifest overlays preserved. The negative
- * path runs the script against an isolated temp fixture so the repository
- * itself is never mutated on failure.
+ * Both tests run the real script in an isolated temp root that is a copy of
+ * the repository. The script derives its repository root from its own
+ * location, so running it from a copy keeps the packager's `npm run build`
+ * and `npm run build:firefox` steps from racing the repository-root build
+ * tests in build.test.js over the shared dist/ tree. Assertions still cover
+ * the produced release archives: exact entry sets, LICENSE at the archive
+ * root, and the browser-specific manifest overlays preserved.
  */
 
 const { test } = require('node:test');
@@ -20,7 +22,6 @@ const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'package-release.ps1');
-const RELEASE = path.join(ROOT, 'dist', 'release');
 
 /** Exact archive contents: the staged allowlist plus LICENSE at the root. */
 const EXPECTED_ENTRIES = [
@@ -32,6 +33,7 @@ const EXPECTED_ENTRIES = [
   'popup.css',
   'popup.html',
   'popup.js',
+  'shared/config.js',
 ].sort();
 
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -40,13 +42,42 @@ const VERSION = MANIFEST.version;
 
 const PWSH = process.platform === 'win32' ? 'pwsh.exe' : 'pwsh';
 
+/**
+ * Copy the repository into an isolated temp root so the packager runs there.
+ * The script resolves its repository root from its own script location, so
+ * the copy is a faithful stand-in for the real repository.
+ */
+function makeRepoCopy() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zebra-release-root-'));
+  const copy = (rel) => {
+    const abs = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, ...rel.split('/')), abs);
+  };
+  for (const rel of ['package.json', 'LICENSE', 'config/firefox.json']) copy(rel);
+  for (const rel of [
+    'manifest.json',
+    'content.css',
+    'content.js',
+    'popup.css',
+    'popup.html',
+    'popup.js',
+    'shared/config.js',
+    'icons/zebra-stripes.png',
+  ]) {
+    copy(rel);
+  }
+  fs.cpSync(path.join(ROOT, 'scripts'), path.join(root, 'scripts'), { recursive: true });
+  return root;
+}
+
 function havePwsh() {
   const proc = spawnSync(PWSH, ['-NoProfile', '-Command', 'exit 0'], { encoding: 'utf8' });
   return proc.status === 0;
 }
 
-function runPackager(args = [], cwd = ROOT) {
-  return spawnSync(PWSH, ['-NoProfile', '-File', SCRIPT, ...args], {
+function runPackager(args = [], script = SCRIPT, cwd = ROOT) {
+  return spawnSync(PWSH, ['-NoProfile', '-File', script, ...args], {
     encoding: 'utf8',
     cwd,
     timeout: 300_000,
@@ -107,42 +138,50 @@ test('package-release.ps1 packages both browser targets with LICENSE at the arch
     return;
   }
 
-  const proc = runPackager();
-  assert.equal(proc.status, 0, `packaging failed (exit ${proc.status}): ${proc.stderr}`);
+  const root = makeRepoCopy();
+  try {
+    const release = path.join(root, 'dist', 'release');
+    // Invoke the copied script: it resolves its repository root from its own
+    // location, so the copy is what keeps the build off the real repository.
+    const proc = runPackager([], path.join(root, 'scripts', 'package-release.ps1'), root);
+    assert.equal(proc.status, 0, `packaging failed (exit ${proc.status}): ${proc.stderr}`);
 
-  for (const target of ['chrome', 'firefox']) {
-    const zip = path.join(RELEASE, `zebra-stripes-${target}-${VERSION}.zip`);
-    assert.ok(fs.existsSync(zip), `${path.basename(zip)} must exist`);
-    assert.deepEqual(
-      listEntries(zip),
-      EXPECTED_ENTRIES,
-      `${target} archive must contain exactly the staged allowlist plus LICENSE`,
+    for (const target of ['chrome', 'firefox']) {
+      const zip = path.join(release, `zebra-stripes-${target}-${VERSION}.zip`);
+      assert.ok(fs.existsSync(zip), `${path.basename(zip)} must exist`);
+      assert.deepEqual(
+        listEntries(zip),
+        EXPECTED_ENTRIES,
+        `${target} archive must contain exactly the staged allowlist plus LICENSE`,
+      );
+    }
+
+    // The chrome manifest inside the archive is byte-identical to the
+    // repository source; the firefox manifest carries the gecko overlay.
+    const chromeZip = path.join(release, `zebra-stripes-chrome-${VERSION}.zip`);
+    const firefoxZip = path.join(release, `zebra-stripes-firefox-${VERSION}.zip`);
+
+    assert.equal(
+      readZipEntry(chromeZip, 'manifest.json'),
+      fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'),
+      'chrome archive manifest must be byte-identical to the repository source',
     );
-  }
-
-  // The chrome manifest inside the archive is byte-identical to the
-  // repository source; the firefox manifest carries the gecko overlay.
-  const chromeZip = path.join(RELEASE, `zebra-stripes-chrome-${VERSION}.zip`);
-  const firefoxZip = path.join(RELEASE, `zebra-stripes-firefox-${VERSION}.zip`);
-
-  assert.equal(
-    readZipEntry(chromeZip, 'manifest.json'),
-    fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'),
-    'chrome archive manifest must be byte-identical to the repository source',
-  );
-  const firefoxManifest = JSON.parse(readZipEntry(firefoxZip, 'manifest.json'));
-  assert.equal(
-    firefoxManifest.browser_specific_settings.gecko.id,
-    'zebra-stripes@extensions.invalid',
-    'firefox archive must preserve the checked-in gecko overlay',
-  );
-
-  // No signing or store metadata leaked into either archive.
-  for (const zip of [chromeZip, firefoxZip]) {
-    assert.ok(
-      !listEntries(zip).some((e) => /\.(pem|sig|crx|xpi)$/.test(e)),
-      'no signing/store artifacts may appear in release archives',
+    const firefoxManifest = JSON.parse(readZipEntry(firefoxZip, 'manifest.json'));
+    assert.equal(
+      firefoxManifest.browser_specific_settings.gecko.id,
+      'zebra-stripes@extensions.invalid',
+      'firefox archive must preserve the checked-in gecko overlay',
     );
+
+    // No signing or store metadata leaked into either archive.
+    for (const zip of [chromeZip, firefoxZip]) {
+      assert.ok(
+        !listEntries(zip).some((e) => /\.(pem|sig|crx|xpi)$/.test(e)),
+        'no signing/store artifacts may appear in release archives',
+      );
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

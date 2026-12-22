@@ -1,54 +1,7 @@
-const STORAGE_KEY = "zsConfigV1";
-
-const DEFAULT_PRESET = {
-  evenMix: 8,
-  hoverMix: 16,
-  hoverOutline: true,
-};
-
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function normalizePreset(input) {
-  const evenMix = clamp(Number(input?.evenMix ?? DEFAULT_PRESET.evenMix), 0, 30);
-  const hoverBase = clamp(Number(input?.hoverMix ?? DEFAULT_PRESET.hoverMix), 0, 40);
-  const hoverMix = Math.max(clamp(evenMix + 4, 0, 40), hoverBase);
-
-  const hoverOutline = input?.hoverOutline !== false;
-
-  return {
-    evenMix,
-    hoverMix,
-    hoverOutline,
-  };
-}
-
-function normalizeSiteOverride(input) {
-  const preset = normalizePreset(input);
-  return {
-    enabled: input?.enabled !== false,
-    ...preset,
-  };
-}
-
-function normalizeConfig(input) {
-  const next = {
-    globalEnabled: input?.globalEnabled !== false,
-    default: normalizePreset(input?.default ?? DEFAULT_PRESET),
-    sites: {},
-  };
-
-  if (input?.sites && typeof input.sites === "object") {
-    for (const [host, siteOverride] of Object.entries(input.sites)) {
-      if (host && typeof host === "string") {
-        next.sites[host.toLowerCase()] = normalizeSiteOverride(siteOverride);
-      }
-    }
-  }
-
-  return next;
-}
+// The config normalization layer (STORAGE_KEY, DEFAULT_PRESET, clamp,
+// normalizePreset, normalizeSiteOverride, normalizeConfig) lives in
+// shared/config.js, loaded before this script. Access it via the ZSConfig
+// namespace to avoid redeclaring shared globals.
 
 function getHostCandidates(hostname) {
   const host = (hostname || "").toLowerCase();
@@ -98,9 +51,9 @@ function clearPreset() {
 function applyPreset(preset) {
   const root = document.documentElement;
   delete root.dataset.zsDisabled;
-  const evenMix = clamp(Number(preset.evenMix), 0, 30);
-  const hoverMix = clamp(Number(preset.hoverMix), 0, 40);
-  const hoverEvenMix = clamp(Math.max(hoverMix, evenMix + 8), 0, 40);
+  const evenMix = ZSConfig.clamp(Number(preset.evenMix), 0, 30);
+  const hoverMix = ZSConfig.clamp(Number(preset.hoverMix), 0, 40);
+  const hoverEvenMix = ZSConfig.clamp(Math.max(hoverMix, evenMix + 8), 0, 40);
 
   root.style.setProperty("--zs-even-mix", `${evenMix}%`);
   root.style.setProperty("--zs-hover-mix", `${hoverMix}%`);
@@ -118,8 +71,8 @@ function applyPreset(preset) {
 
 function readStoredConfig() {
   return new Promise((resolve) => {
-    chrome.storage.sync.get([STORAGE_KEY], (result) => {
-      resolve(normalizeConfig(result?.[STORAGE_KEY]));
+    chrome.storage.sync.get([ZSConfig.STORAGE_KEY], (result) => {
+      resolve(ZSConfig.normalizeConfig(result?.[ZSConfig.STORAGE_KEY]));
     });
   });
 }
@@ -142,14 +95,23 @@ async function refreshFromStorage() {
   applyPreset(preset);
 }
 
+// The content script has no UI of its own, so a storage failure cannot be
+// surfaced to the user; the last successfully applied preset stays in place
+// and the error is logged for diagnostics.
+function refreshFromStorageGuarded() {
+  refreshFromStorage().catch((error) => {
+    console.error("Zebra Stripes: failed to refresh from chrome.storage.sync", error);
+  });
+}
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "sync") {
     return;
   }
 
-  if (changes[STORAGE_KEY]) {
-    refreshFromStorage();
+  if (changes[ZSConfig.STORAGE_KEY]) {
+    refreshFromStorageGuarded();
   }
 });
 
-refreshFromStorage();
+refreshFromStorageGuarded();

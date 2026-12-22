@@ -118,7 +118,54 @@ test('collectManifestRefs extracts the expected references', () => {
     'content.js',
     'icons/zebra-stripes.png',
     'popup.html',
+    'shared/config.js',
   ]);
+});
+
+test('reference sorting is deterministic UTF-16 code-unit order', () => {
+  // S2871 regression guard: the comparator must preserve the default
+  // Array#sort() semantics, not a locale-aware order. In code-unit order
+  // 'Z' (0x5A) sorts before 'a' (0x61) and 'z' (0x7A) sorts last.
+  const manifest = { content_scripts: [{ js: ['zebra.js', 'Zebra.js', 'apple.js'] }] };
+  const refs = collectManifestRefs(manifest);
+  assert.deepEqual(refs, ['Zebra.js', 'apple.js', 'zebra.js']);
+});
+
+test('backslash-normalized references are matched against the allowlist', () => {
+  // S7781 regression guard: replaceAll('\\', '/') must normalize Windows-
+  // style separators identically to the previous global regex.
+  const known = findUnknownManifestRefs({ action: { default_popup: 'icons\\zebra-stripes.png' } });
+  assert.deepEqual(known, [], 'normalized known reference must not be flagged');
+
+  const drifted = findUnknownManifestRefs({ action: { default_popup: 'content\\js' } });
+  assert.deepEqual(drifted, ['content\\js'], 'normalized unknown reference must still be flagged');
+});
+
+test('validateTarget fails closed when the inspection error has no code', () => {
+  // S6582 regression guard: `err?.code === 'ENOENT'` must not tolerate a
+  // thrown error that lacks a code property; only ENOENT is acceptable.
+  const tmp = mkTmp();
+  try {
+    const root = path.join(tmp, 'repo');
+    fs.mkdirSync(root, { recursive: true });
+    const target = path.join(root, 'dist', 'chrome');
+
+    const realLstat = fs.lstatSync;
+    try {
+      fs.lstatSync = () => {
+        throw new Error('boom');
+      };
+      const { problems } = validateTarget(root, target);
+      assert.ok(
+        problems.some((p) => p.includes('could not be inspected')),
+        `codeless inspection error must fail closed, got: ${problems.join('; ')}`,
+      );
+    } finally {
+      fs.lstatSync = realLstat;
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('build stages exactly the expected files and nothing else', () => {

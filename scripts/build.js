@@ -89,14 +89,14 @@ function readFirefoxOverlay(root) {
   try {
     text = fs.readFileSync(overlayPath, 'utf8');
   } catch (err) {
-    if (err && err.code === 'ENOENT') {
+    if (err?.code === 'ENOENT') {
       return {
         problems: ['config/firefox.json: not found (required for the firefox target)'],
         gecko: null,
       };
     }
     return {
-      problems: [`config/firefox.json: could not be read (${err && err.message})`],
+      problems: [`config/firefox.json: could not be read (${err?.message ?? ''})`],
       gecko: null,
     };
   }

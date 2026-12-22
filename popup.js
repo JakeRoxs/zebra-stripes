@@ -1,57 +1,10 @@
-const STORAGE_KEY = "zsConfigV1";
-
-const DEFAULT_PRESET = {
-  evenMix: 8,
-  hoverMix: 16,
-  hoverOutline: true,
-};
+// The config normalization layer (STORAGE_KEY, DEFAULT_PRESET, clamp,
+// normalizePreset, normalizeSiteOverride, normalizeConfig) lives in
+// shared/config.js, loaded before this script. Access it via the ZSConfig
+// namespace to avoid redeclaring shared globals.
 
 let currentHost = "";
 let saveTimer = null;
-
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function normalizePreset(input) {
-  const evenMix = clamp(Number(input?.evenMix ?? DEFAULT_PRESET.evenMix), 0, 30);
-  const hoverBase = clamp(Number(input?.hoverMix ?? DEFAULT_PRESET.hoverMix), 0, 40);
-  const hoverMix = Math.max(clamp(evenMix + 4, 0, 40), hoverBase);
-
-  const hoverOutline = input?.hoverOutline !== false;
-
-  return {
-    evenMix,
-    hoverMix,
-    hoverOutline,
-  };
-}
-
-function normalizeSiteOverride(input) {
-  const preset = normalizePreset(input);
-  return {
-    enabled: input?.enabled !== false,
-    ...preset,
-  };
-}
-
-function normalizeConfig(input) {
-  const next = {
-    globalEnabled: input?.globalEnabled !== false,
-    default: normalizePreset(input?.default ?? DEFAULT_PRESET),
-    sites: {},
-  };
-
-  if (input?.sites && typeof input.sites === "object") {
-    for (const [host, siteOverride] of Object.entries(input.sites)) {
-      if (host && typeof host === "string") {
-        next.sites[host.toLowerCase()] = normalizeSiteOverride(siteOverride);
-      }
-    }
-  }
-
-  return next;
-}
 
 function getElements() {
   return {
@@ -102,15 +55,15 @@ function refreshSiteUiState(els) {
 
 function readConfig() {
   return new Promise((resolve) => {
-    chrome.storage.sync.get([STORAGE_KEY], (result) => {
-      resolve(normalizeConfig(result?.[STORAGE_KEY]));
+    chrome.storage.sync.get([ZSConfig.STORAGE_KEY], (result) => {
+      resolve(ZSConfig.normalizeConfig(result?.[ZSConfig.STORAGE_KEY]));
     });
   });
 }
 
 function writeConfig(config) {
   return new Promise((resolve) => {
-    chrome.storage.sync.set({ [STORAGE_KEY]: config }, () => {
+    chrome.storage.sync.set({ [ZSConfig.STORAGE_KEY]: config }, () => {
       resolve();
     });
   });
@@ -145,13 +98,13 @@ function getFormState(els) {
   return {
     globalEnabled: Boolean(els.globalEnabled.checked),
     siteActive: Boolean(els.siteActive.checked),
-    default: normalizePreset({
+    default: ZSConfig.normalizePreset({
       evenMix: els.defaultEven.value,
       hoverMix: els.defaultHover.value,
       hoverOutline: els.defaultOutline.checked,
     }),
     siteEnabled: Boolean(els.siteEnabled.checked),
-    site: normalizePreset({
+    site: ZSConfig.normalizePreset({
       evenMix: els.siteEven.value,
       hoverMix: els.siteHover.value,
       hoverOutline: els.siteOutline.checked,
@@ -203,10 +156,10 @@ function parseImportedConfig(text) {
   const raw = JSON.parse(text);
 
   if (raw && typeof raw === "object" && raw.config) {
-    return normalizeConfig(raw.config);
+    return ZSConfig.normalizeConfig(raw.config);
   }
 
-  return normalizeConfig(raw);
+  return ZSConfig.normalizeConfig(raw);
 }
 
 async function readSelectedFile(file) {
@@ -243,9 +196,9 @@ async function resetSiteToDefault(els) {
 }
 
 async function resetAllSettings(els) {
-  const resetConfig = normalizeConfig({
+  const resetConfig = ZSConfig.normalizeConfig({
     globalEnabled: true,
-    default: DEFAULT_PRESET,
+    default: ZSConfig.DEFAULT_PRESET,
     sites: {},
   });
   await writeConfig(resetConfig);
@@ -333,7 +286,7 @@ function populateForm(els, config, host) {
   const siteOverride = host ? config.sites[host] : null;
   const siteEnabled = Boolean(siteOverride);
   const siteIsActive = siteEnabled ? siteOverride.enabled !== false : true;
-  const effectiveSitePreset = normalizePreset(siteOverride ?? config.default);
+  const effectiveSitePreset = ZSConfig.normalizePreset(siteOverride ?? config.default);
 
   els.siteActive.checked = siteIsActive;
   els.siteEnabled.checked = siteEnabled;
@@ -363,4 +316,10 @@ async function init() {
   wireSaveHandlers(els);
 }
 
-init();
+init().catch((error) => {
+  console.error("Zebra Stripes popup: failed to initialize", error);
+  const status = document.getElementById("status");
+  if (status) {
+    status.textContent = "Settings failed to load";
+  }
+});

@@ -151,6 +151,7 @@ function Invoke-NpmBuild {
 
 $ExpectedStaged = @(
     'manifest.json'
+    'shared/config.js'
     'content.js'
     'content.css'
     'popup.html'
