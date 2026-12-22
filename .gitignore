@@ -1,0 +1,21 @@
+# Generated build output
+dist/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Local environment files and Chrome signing keys
+.env
+.env.*
+!.env.example
+*.pem
+
+# Agendo task tracker
+# Ignored by docs/todos/.gitignore (local-only policy); do not add repo-wide rules here.
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

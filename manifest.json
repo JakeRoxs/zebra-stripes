@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Zebra Stripes",
+  "version": "0.2.5",
+  "description": "Adds alternating row colors to tables",
+  "permissions": ["storage", "tabs"],
+  "icons": {
+    "16": "icons/zebra-stripes.png",
+    "32": "icons/zebra-stripes.png",
+    "48": "icons/zebra-stripes.png",
+    "128": "icons/zebra-stripes.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/zebra-stripes.png",
+      "32": "icons/zebra-stripes.png"
+    },
+    "default_title": "Zebra Stripes",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_start"
+    }
+  ]
+}

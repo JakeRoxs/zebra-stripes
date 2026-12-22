@@ -1,0 +1,93 @@
+/*
+ * Zebra Stripes — alternating row colors for table body rows.
+ *
+ * Uses !important to override uniform row styles.
+ * Colors are derived from site/theme variables when available, then mixed
+ * against the page surface so striping stays subtle on each website.
+ */
+
+:root {
+  --zs-even-mix: 8%;
+  --zs-hover-mix: 16%;
+  --zs-hover-even-mix: 20%;
+  --zs-even-alpha: 0.08;
+  --zs-hover-alpha: 0.14;
+  --zs-hover-even-alpha: 0.20;
+  /* Outline alpha/mix — set to 0/0% by content.js when outline is disabled */
+  --zs-outline-alpha-odd: 0.28;
+  --zs-outline-alpha-even: 0.32;
+  --zs-outline-mix-odd: 22%;
+  --zs-outline-mix-even: 26%;
+}
+
+main {
+  --zs-surface: var(--color-canvas-default, var(--background-color, Canvas));
+  --zs-text: var(--color-fg-default, var(--text-color, CanvasText));
+}
+
+/* Keep odd rows at the site's native/base row color. */
+:root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(odd) {
+  background-color: unset !important;
+}
+
+:root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(odd) > :is(td, th) {
+  background-color: unset !important;
+}
+
+/* Fallback for older browsers without color-mix support. */
+:root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(even) {
+  background-color: rgba(127, 127, 127, var(--zs-even-alpha)) !important;
+}
+
+:root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(even) > :is(td, th) {
+  background-color: rgba(127, 127, 127, var(--zs-even-alpha)) !important;
+}
+
+:root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(odd):hover {
+  background-color: rgba(127, 127, 127, var(--zs-hover-alpha)) !important;
+  outline: 1px solid rgba(127, 127, 127, var(--zs-outline-alpha-odd)) !important;
+  outline-offset: -1px;
+}
+
+:root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(odd):hover > :is(td, th) {
+  background-color: rgba(127, 127, 127, var(--zs-hover-alpha)) !important;
+}
+
+:root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(even):hover {
+  background-color: rgba(127, 127, 127, var(--zs-hover-even-alpha)) !important;
+  outline: 1px solid rgba(127, 127, 127, var(--zs-outline-alpha-even)) !important;
+  outline-offset: -1px;
+}
+
+:root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(even):hover > :is(td, th) {
+  background-color: rgba(127, 127, 127, var(--zs-hover-even-alpha)) !important;
+}
+
+/* Adaptive striping uses theme-aware system/site colors and stays subtle. */
+@supports (background-color: color-mix(in srgb, black, white)) {
+  :root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(even) {
+    background-color: color-mix(in srgb, var(--zs-surface) calc(100% - var(--zs-even-mix)), var(--zs-text) var(--zs-even-mix)) !important;
+  }
+
+  :root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(even) > :is(td, th) {
+    background-color: color-mix(in srgb, var(--zs-surface) calc(100% - var(--zs-even-mix)), var(--zs-text) var(--zs-even-mix)) !important;
+  }
+
+  :root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(odd):hover {
+    background-color: color-mix(in srgb, var(--zs-surface) calc(100% - var(--zs-hover-mix)), var(--zs-text) var(--zs-hover-mix)) !important;
+    outline-color: color-mix(in srgb, var(--zs-text) var(--zs-outline-mix-odd), transparent) !important;
+  }
+
+  :root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(odd):hover > :is(td, th) {
+    background-color: color-mix(in srgb, var(--zs-surface) calc(100% - var(--zs-hover-mix)), var(--zs-text) var(--zs-hover-mix)) !important;
+  }
+
+  :root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(even):hover {
+    background-color: color-mix(in srgb, var(--zs-surface) calc(100% - var(--zs-hover-even-mix)), var(--zs-text) var(--zs-hover-even-mix)) !important;
+    outline-color: color-mix(in srgb, var(--zs-text) var(--zs-outline-mix-even), transparent) !important;
+  }
+
+  :root:not([data-zs-disabled="true"]) main table tbody tr:nth-child(even):hover > :is(td, th) {
+    background-color: color-mix(in srgb, var(--zs-surface) calc(100% - var(--zs-hover-even-mix)), var(--zs-text) var(--zs-hover-even-mix)) !important;
+  }
+}

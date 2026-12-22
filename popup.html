@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Zebra Stripes</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="panel">
+      <h1>Zebra Stripes</h1>
+
+      <section class="group">
+        <label class="checkbox" for="globalEnabled">
+          <input id="globalEnabled" type="checkbox" checked />
+          Enable Zebra Stripes
+        </label>
+      </section>
+
+      <section class="group">
+        <h2>Default for all sites</h2>
+        <label for="defaultEven">Even row variation: <span id="defaultEvenValue">8</span>%</label>
+        <input id="defaultEven" type="range" min="0" max="30" step="1" value="8" />
+
+        <label for="defaultHover">Hover variation: <span id="defaultHoverValue">16</span>%</label>
+        <input id="defaultHover" type="range" min="0" max="40" step="1" value="16" />
+
+        <label class="checkbox" for="defaultOutline">
+          <input id="defaultOutline" type="checkbox" checked />
+          Hover row outline
+        </label>
+      </section>
+
+      <section class="group">
+        <h2>This site</h2>
+        <p id="siteLabel" class="site-label">Current host: unavailable</p>
+
+        <label class="checkbox" for="siteEnabled">
+          <input id="siteEnabled" type="checkbox" />
+          Use override for this host
+        </label>
+
+        <label class="checkbox" for="siteActive">
+          <input id="siteActive" type="checkbox" checked />
+          Enable Zebra Stripes on this host
+        </label>
+
+        <label for="siteEven">Even row variation: <span id="siteEvenValue">8</span>%</label>
+        <input id="siteEven" type="range" min="0" max="30" step="1" value="8" />
+
+        <label for="siteHover">Hover variation: <span id="siteHoverValue">16</span>%</label>
+        <input id="siteHover" type="range" min="0" max="40" step="1" value="16" />
+
+        <label class="checkbox" for="siteOutline">
+          <input id="siteOutline" type="checkbox" checked />
+          Hover row outline
+        </label>
+
+        <button id="resetSite" type="button" class="btn secondary">Reset this site to default</button>
+      </section>
+
+      <section class="group">
+        <h2>Backup and restore</h2>
+        <div class="actions">
+          <button id="exportConfig" type="button" class="btn">Export settings</button>
+          <button id="importConfig" type="button" class="btn">Import settings</button>
+          <button id="resetAll" type="button" class="btn danger">Reset all settings</button>
+        </div>
+        <input id="importFile" type="file" accept="application/json,.json" hidden />
+      </section>
+
+      <p id="status" class="status" aria-live="polite"></p>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
