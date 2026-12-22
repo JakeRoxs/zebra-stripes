@@ -1,4 +1,7 @@
-# Zebra Stripes
+<h1 align="center">
+  <img src="icons/zebra-stripes128.png" width="72" height="72" alt="" />
+  Zebra Stripes
+</h1>
 
 Zebra Stripes is a small browser extension that makes tables easier to read by
 adding subtle, alternating row colors to tables inside a page's `<main>`
