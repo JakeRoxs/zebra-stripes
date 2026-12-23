@@ -41,9 +41,40 @@ function fail(message) {
   throw new PackagingError(message);
 }
 
+/**
+ * Deterministic comparator for sorted lists, preserving the default
+ * Array#sort() semantics (lexicographic UTF-16 code-unit order) so staged
+ * output stays byte-stable across platforms and Node versions. An explicit
+ * comparator is required (S2871): locale-aware sorting would introduce
+ * locale-dependent ordering we do not want when validating file identities.
+ */
+function compareStrings(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
 // ---------------------------------------------------------------------------
 // Argument parsing
 // ---------------------------------------------------------------------------
+
+/** Reject a second --tag occurrence, preserving the duplicate-flag diagnostic. */
+function assertTagAbsent(tag) {
+  if (tag !== null) fail('duplicate --tag');
+}
+
+/** Validate the value after a bare `--tag` flag. */
+function explicitTagValue(value) {
+  if (!value || value.startsWith('--')) fail('--tag requires a version argument');
+  return value;
+}
+
+/** Validate the value after a `--tag=<value>` flag. */
+function inlineTagValue(arg) {
+  const tag = arg.slice('--tag='.length);
+  if (!tag) fail('--tag requires a version argument');
+  return tag;
+}
 
 function parseArgs(argv) {
   let tag = null;
@@ -51,15 +82,12 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--tag') {
-      if (tag !== null) fail('duplicate --tag');
-      const v = argv[i + 1];
-      if (!v || v.startsWith('--')) fail('--tag requires a version argument');
-      tag = v;
+      assertTagAbsent(tag);
+      tag = explicitTagValue(argv[i + 1]);
       i++;
     } else if (a.startsWith('--tag=')) {
-      if (tag !== null) fail('duplicate --tag');
-      tag = a.slice('--tag='.length);
-      if (!tag) fail('--tag requires a version argument');
+      assertTagAbsent(tag);
+      tag = inlineTagValue(a);
     } else {
       rest.push(a);
     }
@@ -91,6 +119,29 @@ function readVersion(file) {
   return v;
 }
 
+/** manifest.json is authoritative; package.json must agree or the run stops. */
+function resolveVersion() {
+  const manifestVersion = readVersion('manifest.json');
+  const packageVersion = readVersion('package.json');
+  if (packageVersion !== manifestVersion) {
+    fail(
+      `package.json version '${packageVersion}' does not match manifest.json version '${manifestVersion}'`,
+    );
+  }
+  return manifestVersion;
+}
+
+/** The tag, if given, must match the manifest version exactly. */
+function checkTag(tag, version) {
+  if (tag === null) return;
+  const expected = `v${version}`;
+  if (tag !== expected) {
+    fail(
+      `--tag '${tag}' does not match manifest.json/package.json version '${version}' (expected '${expected}')`,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Output safety
 // ---------------------------------------------------------------------------
@@ -102,7 +153,7 @@ function listFiles(dir, prefix = '') {
     if (entry.isDirectory()) out.push(...listFiles(path.join(dir, entry.name), rel));
     else out.push(rel);
   }
-  return out.sort();
+  return out;
 }
 
 function inspectZipDest(zipPath) {
@@ -138,36 +189,8 @@ function publishZip(zipPath, zipData) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Main flow
-// ---------------------------------------------------------------------------
-
-function main() {
-  const args = parseArgs(process.argv.slice(2));
-
-  // 1. Version contract: manifest.json is authoritative.
-  const manifestVersion = readVersion('manifest.json');
-  const packageVersion = readVersion('package.json');
-  if (packageVersion !== manifestVersion) {
-    fail(
-      `package.json version '${packageVersion}' does not match manifest.json version '${manifestVersion}'`,
-    );
-  }
-  const version = manifestVersion;
-
-  // 2. Tag check (before any build or write).
-  if (args.tag !== null) {
-    const expected = `v${version}`;
-    if (args.tag !== expected) {
-      fail(
-        `--tag '${args.tag}' does not match manifest.json/package.json version '${version}' (expected '${expected}')`,
-      );
-    }
-  }
-
-  process.stdout.write(`package-release: version ${version}\n`);
-
-  // 3. Preflight every output path before any writes.
+/** Preflight every output path (targets, release dir, each archive) before any write. */
+function preflightOutputs(version) {
   for (const target of TARGETS) {
     const targetDir = path.join(ROOT, 'dist', target);
     const { problems } = validateTarget(ROOT, targetDir, target);
@@ -176,16 +199,21 @@ function main() {
     }
   }
   const releaseDir = path.join(ROOT, 'dist', 'release');
-  const { problems: releaseProblems } = validateTarget(ROOT, releaseDir, 'release');
-  if (releaseProblems.length > 0) {
-    fail(`dist/release validation failed:\n  - ${releaseProblems.join('\n  - ')}`);
+  const { problems } = validateTarget(ROOT, releaseDir, 'release');
+  if (problems.length > 0) {
+    fail(`dist/release validation failed:\n  - ${problems.join('\n  - ')}`);
   }
   for (const target of TARGETS) {
     const zipPath = path.join(releaseDir, `zebra-stripes-${target}-${version}.zip`);
     inspectZipDest(zipPath);
   }
+}
 
-  // 4. Build both targets via the existing build API.
+// ---------------------------------------------------------------------------
+// Build and payload verification
+// ---------------------------------------------------------------------------
+
+function buildAllTargets() {
   for (const target of TARGETS) {
     process.stdout.write(`package-release: building dist/${target}\n`);
     const result = build(ROOT, target);
@@ -193,30 +221,44 @@ function main() {
       fail(`build failed for ${target}:\n  - ${result.problems.join('\n  - ')}`);
     }
   }
+}
 
-  // 5. Verify the staged payload against the fixed allowlist.
+/** Verify the staged payload against the fixed allowlist. */
+function verifyStagedPayloads() {
+  const expected = [...EXTENSION_FILES].sort(compareStrings);
   for (const target of TARGETS) {
     const dir = path.join(ROOT, 'dist', target);
-    const actual = listFiles(dir);
-    const expected = EXTENSION_FILES.slice().sort();
+    const actual = listFiles(dir).sort(compareStrings);
     if (actual.join('|') !== expected.join('|')) {
       fail(
         `dist payload drift for ${target}: expected [${expected.join(', ')}] got [${actual.join(', ')}]`,
       );
     }
   }
+}
 
-  // 6. Create archives: exact allowlist entries plus LICENSE at the archive
-  //    root. The staged manifest already carries the Firefox overlay; the
-  //    chrome manifest is byte-identical to the repository source.
+// ---------------------------------------------------------------------------
+// Archiving and reporting
+// ---------------------------------------------------------------------------
+
+function readLicense() {
   const licensePath = path.join(ROOT, 'LICENSE');
-  let licenseData;
   try {
-    licenseData = fs.readFileSync(licensePath);
+    return fs.readFileSync(licensePath);
   } catch {
     fail('LICENSE is missing from the repository root; it is required at the archive root');
   }
+}
 
+/**
+ * Create archives: exact allowlist entries plus LICENSE at the archive root.
+ * The staged manifest already carries the Firefox overlay; the chrome
+ * manifest is byte-identical to the repository source. Entry order is the
+ * fixed allowlist order, not sorted, so ZIP order is stable.
+ */
+function zipAllTargets(version) {
+  const releaseDir = path.join(ROOT, 'dist', 'release');
+  const licenseData = readLicense();
   const written = [];
   for (const target of TARGETS) {
     const stagedDir = path.join(ROOT, 'dist', target);
@@ -231,12 +273,30 @@ function main() {
     publishZip(zipPath, zipData);
     written.push({ name: path.basename(zipPath), size: zipData.length });
   }
+  return written;
+}
 
-  // 7. Report.
+function report(written, version) {
   for (const { name, size } of written) {
     process.stdout.write(`package-release: wrote ${name} (${size} bytes)\n`);
   }
   process.stdout.write(`package-release: packaged ${version} for ${TARGETS.join(' and ')}\n`);
+}
+
+// ---------------------------------------------------------------------------
+// Main flow
+// ---------------------------------------------------------------------------
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const version = resolveVersion();
+  checkTag(args.tag, version);
+  process.stdout.write(`package-release: version ${version}\n`);
+  preflightOutputs(version);
+  buildAllTargets();
+  verifyStagedPayloads();
+  const written = zipAllTargets(version);
+  report(written, version);
 }
 
 try {

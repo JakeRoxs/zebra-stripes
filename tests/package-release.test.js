@@ -208,6 +208,20 @@ test('an exact --tag v<version> is accepted', () => {
   }
 });
 
+test('an exact --tag=v<version> equals form is accepted', () => {
+  const root = makeRepoCopy();
+  try {
+    const proc = runPackager(root, [`--tag=v${VERSION}`]);
+    assert.equal(proc.status, 0, `equals-form tag must be accepted, got: ${proc.stderr}`);
+    for (const target of TARGETS) {
+      const zip = path.join(root, 'dist', 'release', `zebra-stripes-${target}-${VERSION}.zip`);
+      assert.ok(fs.existsSync(zip), `${target} archive must exist for an equals-form tag`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 /** Preflight: table-driven failures before any build or write */
 
 const PREFLIGHT_CASES = [
@@ -234,6 +248,14 @@ const PREFLIGHT_CASES = [
   { name: 'a missing manifest.json', args: [],
     stderr: /manifest\.json: could not be read/,
     mutate: (root) => fs.rmSync(path.join(root, 'manifest.json')) },
+  { name: 'a --tag with no value', args: ['--tag'],
+    stderr: /--tag requires a version argument/ },
+  { name: 'an empty --tag= value', args: ['--tag='],
+    stderr: /--tag requires a version argument/ },
+  { name: 'a duplicate --tag', args: ['--tag', 'v1.0.0', '--tag', 'v1.0.0'],
+    stderr: /duplicate --tag/ },
+  { name: 'an unknown trailing argument', args: ['--bogus'],
+    stderr: /unknown argument: --bogus/ },
 ];
 
 for (const c of PREFLIGHT_CASES) {
