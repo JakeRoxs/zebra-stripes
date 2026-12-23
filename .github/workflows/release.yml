@@ -2,7 +2,7 @@
 name: Release
 
 # Publishes a GitHub Release when a v* tag is pushed. The tag is passed to
-# scripts/package-release.ps1 via environment (not expression injection); the
+# scripts/package-release.js via environment (not expression injection); the
 # script validates that the tag matches the version in manifest.json and
 # package.json exactly, so a mismatched tag fails before anything is published.
 # gh CLI is used only in the publish job, which is the only job with write
@@ -22,6 +22,9 @@ jobs:
   verify:
     name: Test and package
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: read
     env:
@@ -43,8 +46,7 @@ jobs:
         run: npm test
 
       - name: Package release artifacts
-        shell: pwsh
-        run: ./scripts/package-release.ps1 -Tag $env:TAG
+        run: node scripts/package-release.js --tag "$TAG"
 
       - name: Upload release artifacts
         # v7.0.2

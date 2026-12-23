@@ -17,12 +17,9 @@
     {
       "label": "Build Chrome dev extension",
       "type": "process",
-      "command": "pwsh",
+      "command": "node",
       "args": [
-        "-NoProfile",
-        "-File",
-        "${workspaceFolder}/scripts/vscode-task.ps1",
-        "chrome"
+        "${workspaceFolder}/scripts/build.js"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -38,11 +35,10 @@
     {
       "label": "Build Firefox dev extension",
       "type": "process",
-      "command": "pwsh",
+      "command": "node",
       "args": [
-        "-NoProfile",
-        "-File",
-        "${workspaceFolder}/scripts/vscode-task.ps1",
+        "${workspaceFolder}/scripts/build.js",
+        "--target",
         "firefox"
       ],
       "options": {
@@ -59,12 +55,10 @@
     {
       "label": "Build Chrome and Firefox dev extensions",
       "type": "process",
-      "command": "pwsh",
+      "command": "node",
       "args": [
-        "-NoProfile",
-        "-File",
-        "${workspaceFolder}/scripts/vscode-task.ps1",
-        "build-both"
+        "${workspaceFolder}/scripts/dev-workflow.js",
+        "build"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -84,11 +78,9 @@
     {
       "label": "Verify dev build versions",
       "type": "process",
-      "command": "pwsh",
+      "command": "node",
       "args": [
-        "-NoProfile",
-        "-File",
-        "${workspaceFolder}/scripts/vscode-task.ps1",
+        "${workspaceFolder}/scripts/dev-workflow.js",
         "verify"
       ],
       "options": {
@@ -105,11 +97,9 @@
     {
       "label": "Bump version and rebuild both",
       "type": "process",
-      "command": "pwsh",
+      "command": "node",
       "args": [
-        "-NoProfile",
-        "-File",
-        "${workspaceFolder}/scripts/vscode-task.ps1",
+        "${workspaceFolder}/scripts/dev-workflow.js",
         "bump-and-build",
         "${input:versionBump}"
       ],
@@ -127,12 +117,10 @@
     {
       "label": "Run tests",
       "type": "process",
-      "command": "pwsh",
+      "command": "node",
       "args": [
-        "-NoProfile",
-        "-File",
-        "${workspaceFolder}/scripts/vscode-task.ps1",
-        "test"
+        "--test",
+        "tests/*.test.js"
       ],
       "group": "test",
       "options": {
@@ -149,12 +137,9 @@
     {
       "label": "Package Chrome and Firefox release ZIPs",
       "type": "process",
-      "command": "pwsh",
+      "command": "node",
       "args": [
-        "-NoProfile",
-        "-File",
-        "${workspaceFolder}/scripts/vscode-task.ps1",
-        "package"
+        "${workspaceFolder}/scripts/package-release.js"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -169,23 +154,11 @@
     },
     {
       "label": "Prepare release (tests and ZIPs)",
-      "type": "process",
-      "command": "pwsh",
-      "args": [
-        "-NoProfile",
-        "-File",
-        "${workspaceFolder}/scripts/vscode-task.ps1",
-        "prepare"
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Run tests",
+        "Package Chrome and Firefox release ZIPs"
       ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "presentation": {
-        "reveal": "always",
-        "panel": "dedicated",
-        "clear": true,
-        "focus": false
-      },
       "problemMatcher": []
     }
   ]

@@ -82,17 +82,32 @@ Zebra Stripes is licensed under the [MIT License](LICENSE).
 
 ## For maintainers
 
-Secondary information for people building the extension from source.
-
-Prerequisites: Node.js 24 or later. No dependency installation is needed.
-PowerShell 7 is also required to create release ZIPs.
+From the repository root on Linux or Windows, use Node.js 24 or later (with
+npm). No `npm install` or separate compilation step is needed.
 
 ```bash
-npm run build         # Chrome build, output in dist/chrome
-npm run build:firefox # Firefox build, output in dist/firefox
-npm test              # checks both Chrome and Firefox targets
-pwsh -NoProfile -File ./scripts/package-release.ps1 # release ZIPs in dist/release
+npm run build
+npm run build:firefox
+npm test
 ```
+
+These builds stage Chrome in `dist/chrome` and Firefox in `dist/firefox`.
+The build and test commands are also available in VS Code under **Terminal →
+Run Task**. CI tests and packages both browser targets on Linux and Windows.
+
+To build both browser targets and create unsigned ZIPs in `dist/release/`,
+run:
+
+```bash
+npm run package
+```
+
+Use `npm run release:prepare` to run tests before packaging. All of these
+commands work with Node.js and npm alone.
+
+Loading the Chrome build for development: open `chrome://extensions`, enable
+**Developer mode**, click **Load unpacked**, and select the `dist/chrome`
+directory.
 
 To temporarily load the Firefox build, open
 `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and
@@ -101,13 +116,13 @@ restart. Firefox-specific build settings come from `config/firefox.json`.
 
 For Firefox for Android, connect a device with USB debugging enabled and turn
 on **Remote debugging via USB** in Firefox's Developer Tools settings. With
-`adb` installed and the device authorized, run:
+`adb` installed and the device authorized (`adb devices` shows it), run:
 
-```powershell
-npx --yes web-ext run --source-dir dist/firefox --target firefox-android `
-  --android-device <adb-device-id> --firefox-apk org.mozilla.firefox
+```
+npx --yes web-ext run --source-dir dist/firefox --target firefox-android --android-device emulator-5554 --firefox-apk org.mozilla.firefox
 ```
 
-Use the Android Firefox package installed on the device in `--firefox-apk`
-(for example, `org.mozilla.fennec_fdroid` for Fennec F-Droid). This installs a
+Replace `emulator-5554` with your device's serial from `adb devices`. Use the
+Android Firefox package installed on the device in `--firefox-apk` (for
+example, `org.mozilla.fennec_fdroid` for Fennec F-Droid). This installs a
 temporary test add-on; it is not the AMO release package.

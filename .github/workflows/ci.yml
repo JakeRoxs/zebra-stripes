@@ -19,8 +19,21 @@ concurrency:
 
 jobs:
   verify:
-    name: Test and package
-    runs-on: windows-latest
+    name: ${{ matrix.job-name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            job-name: Test and package
+            artifact: zebra-stripes-release
+          - os: ubuntu-latest
+            job-name: Test and package (Linux)
+            artifact: zebra-stripes-release-linux
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: read
     steps:
@@ -40,14 +53,13 @@ jobs:
         run: npm test
 
       - name: Package release artifacts
-        shell: pwsh
-        run: ./scripts/package-release.ps1
+        run: npm run package
 
       - name: Upload release artifacts
         # v7.0.2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: zebra-stripes-release
+          name: ${{ matrix.artifact }}
           path: dist/release/zebra-stripes-*.zip
           if-no-files-found: error
 
@@ -104,7 +116,7 @@ jobs:
       - name: Create coverage directory
         run: mkdir -p coverage
 
-      # Node 24 emits LCOV for SonarQube. The Windows verify job runs the
+      # Node 24 emits LCOV for SonarQube. The verify matrix runs the
       # plain `npm test` script, so this job generates its own report. Tests
       # currently cover the build tooling only, not the extension source.
       - name: Run tests with coverage

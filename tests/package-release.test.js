@@ -1,15 +1,13 @@
 'use strict';
 
 /**
- * Focused verification for scripts/package-release.ps1.
+ * Node-only verification for scripts/package-release.js.
  *
- * Both tests run the real script in an isolated temp root that is a copy of
- * the repository. The script derives its repository root from its own
- * location, so running it from a copy keeps the packager's `npm run build`
- * and `npm run build:firefox` steps from racing the repository-root build
- * tests in build.test.js over the shared dist/ tree. Assertions still cover
- * the produced release archives: exact entry sets, LICENSE at the archive
- * root, and the browser-specific manifest overlays preserved.
+ * Each test runs a copy of the repository in an isolated temp root, because the
+ * packager resolves ROOT from its own script location. Archives are read by a
+ * small independent ZIP inspector on node:zlib that shares no code with
+ * scripts/lib/zip.js, so a packaging bug cannot hide behind a shared reader.
+ * No npm dependencies.
  */
 
 const { test } = require('node:test');
@@ -18,229 +16,315 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const SCRIPT = path.join(ROOT, 'scripts', 'package-release.ps1');
+const TARGETS = ['chrome', 'firefox'];
+const MANIFEST = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+const VERSION = MANIFEST.version;
+const OVERLAY = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'firefox.json'), 'utf8'))
+  .browser_specific_settings;
+const REAL_PKG = fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8');
+const REAL_MANIFEST = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
 
 /** Exact archive contents: the staged allowlist plus LICENSE at the root. */
 const EXPECTED_ENTRIES = [
-  'LICENSE',
-  'content.css',
-  'content.js',
-  'icons/zebra-stripes16.png',
-  'icons/zebra-stripes32.png',
-  'icons/zebra-stripes48.png',
-  'icons/zebra-stripes128.png',
-  'manifest.json',
-  'popup.css',
-  'popup.html',
-  'popup.js',
-  'shared/config.js',
+  'LICENSE', 'manifest.json', 'popup.css', 'popup.html', 'popup.js', 'shared/config.js',
+  'content.css', 'content.js', 'icons/zebra-stripes16.png', 'icons/zebra-stripes32.png',
+  'icons/zebra-stripes48.png', 'icons/zebra-stripes128.png',
 ].sort();
 
-const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const MANIFEST = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-const VERSION = MANIFEST.version;
+/** Fixtures and helpers */
 
-const PWSH = process.platform === 'win32' ? 'pwsh.exe' : 'pwsh';
+function sha256(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
 
-/**
- * Copy the repository into an isolated temp root so the packager runs there.
- * The script resolves its repository root from its own script location, so
- * the copy is a faithful stand-in for the real repository.
- */
+/** Sorted `rel hash` list of a directory tree; a missing dir is empty. */
+function hashTree(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  const walk = (d, prefix) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), rel);
+      else out.push(`${rel} ${sha256(path.join(dir, ...rel.split('/'))).slice(0, 12)}`);
+    }
+  };
+  walk(dir, '');
+  return out.sort();
+}
+
+function mkTmp(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+/** Copy the repository into a temp root; the packager's ROOT resolves there. */
 function makeRepoCopy() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zebra-release-root-'));
-  const copy = (rel) => {
+  const root = mkTmp('zebra-release-');
+  const rels = [...EXPECTED_ENTRIES, 'package.json', 'config/firefox.json'];
+  for (const rel of rels) {
     const abs = path.join(root, ...rel.split('/'));
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.copyFileSync(path.join(ROOT, ...rel.split('/')), abs);
-  };
-  for (const rel of ['package.json', 'LICENSE', 'config/firefox.json']) copy(rel);
-  for (const rel of [
-    'manifest.json',
-    'content.css',
-    'content.js',
-    'popup.css',
-    'popup.html',
-    'popup.js',
-    'shared/config.js',
-    'icons/zebra-stripes16.png',
-    'icons/zebra-stripes32.png',
-    'icons/zebra-stripes48.png',
-    'icons/zebra-stripes128.png',
-  ]) {
-    copy(rel);
   }
   fs.cpSync(path.join(ROOT, 'scripts'), path.join(root, 'scripts'), { recursive: true });
   return root;
 }
 
-function havePwsh() {
-  const proc = spawnSync(PWSH, ['-NoProfile', '-Command', 'exit 0'], { encoding: 'utf8' });
-  return proc.status === 0;
-}
-
-function runPackager(args = [], script = SCRIPT, cwd = ROOT) {
-  return spawnSync(PWSH, ['-NoProfile', '-File', script, ...args], {
-    encoding: 'utf8',
-    cwd,
-    timeout: 300_000,
-  });
-}
-
-/** List zip entry names via pwsh and .NET compression (no new deps). */
-function listEntries(zipPath) {
-  const p = zipPath.replace(/\\/g, '/');
-  const code =
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem;" +
-    `$z=[System.IO.Compression.ZipFile]::OpenRead('${p}');` +
-    'try { $z.Entries.FullName } finally { $z.Dispose() }';
-  const proc = spawnSync(PWSH, ['-NoProfile', '-Command', code], { encoding: 'utf8' });
-  assert.equal(proc.status, 0, `listing ${path.basename(zipPath)} failed: ${proc.stderr}`);
-  return proc.stdout
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .sort();
-}
-
-/** Read one entry's text content out of a zip via pwsh. */
-function readZipEntry(zipPath, name) {
-  const p = zipPath.replace(/\\/g, '/');
-  const code =
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem;" +
-    `$z=[System.IO.Compression.ZipFile]::OpenRead('${p}');` +
-    `try { $e = $z.Entries | Where-Object FullName -eq '${name}';` +
-    'if (-not $e) { exit 2 }' +
-    ' $sr = New-Object System.IO.StreamReader($e.Open());' +
-    ' $t = $sr.ReadToEnd(); $sr.Close(); [Console]::Out.Write($t) } finally { $z.Dispose() }';
-  const proc = spawnSync(PWSH, ['-NoProfile', '-Command', code], { encoding: 'utf8' });
-  assert.equal(proc.status, 0, `reading ${name} from ${path.basename(zipPath)} failed: ${proc.stderr}`);
-  return proc.stdout;
-}
-
-function snapshot(dir) {
-  const files = [];
-  const hashes = {};
-  const walk = (d, prefix) => {
-    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) walk(path.join(d, entry.name), rel);
-      else {
-        files.push(rel);
-        hashes[rel] = crypto.createHash('sha256').update(fs.readFileSync(path.join(d, rel.split('/').join(path.sep)))).digest('hex');
-      }
-    }
-  };
-  walk(dir, '');
-  return { files: files.sort(), hashes };
-}
-
-test('package-release.ps1 packages both browser targets with LICENSE at the archive root', (t) => {
-  if (!havePwsh()) {
-    t.skip('pwsh not available on this host');
-    return;
+/** Seed prior release artifacts so a failed run must preserve them. */
+function seedPriorArtifacts(root) {
+  const rel = path.join(root, 'dist', 'release');
+  fs.mkdirSync(rel, { recursive: true });
+  for (const target of TARGETS) {
+    fs.writeFileSync(path.join(rel, `zebra-stripes-${target}-0.0.1.zip`), `prior ${target}`);
   }
+  return rel;
+}
 
+function runPackager(root, args = []) {
+  const proc = spawnSync(process.execPath,
+    [path.join(root, 'scripts', 'package-release.js'), ...args],
+    { encoding: 'utf8', cwd: root, timeout: 300_000 });
+  return { status: proc.status, stderr: proc.stderr ?? '' };
+}
+
+/** Create a symlink/junction; false when the platform cannot (caller skips). */
+function trySymlink(from, to, kind) {
+  const effective = process.platform === 'win32' && kind === 'dir' ? 'junction' : kind;
+  try {
+    fs.symlinkSync(to, from, effective);
+    return true;
+  } catch (err) {
+    const code = err?.code ?? '';
+    if (['EPERM', 'EACCES', 'ENOTSUP', 'ENOSYS'].includes(code)) return false;
+    throw err;
+  }
+}
+
+/** Read-only ZIP inspector */
+
+const ZIP_LOCAL = 0x04034b50;
+const ZIP_CD = 0x02014b50;
+const ZIP_EOCD = 0x06054b50;
+
+/** Parse a release archive; the EOCD is the final 22 bytes (no comment). */
+function parseZip(buf) {
+  const eocd = buf.length - 22;
+  if (eocd < 0 || buf.readUInt32LE(eocd) !== ZIP_EOCD) throw new Error('not a zip archive');
+  const count = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  const end = p + buf.readUInt32LE(eocd + 12);
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    if (buf.readUInt32LE(p) !== ZIP_CD) throw new Error('bad central directory signature');
+    const nl = buf.readUInt16LE(p + 28);
+    entries.push({
+      name: buf.toString('utf8', p + 46, p + 46 + nl),
+      method: buf.readUInt16LE(p + 10),
+      crc: buf.readUInt32LE(p + 16),
+      compSize: buf.readUInt32LE(p + 20),
+      plainSize: buf.readUInt32LE(p + 24),
+      offset: buf.readUInt32LE(p + 42),
+    });
+    p += 46 + nl + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+  }
+  if (p !== end) throw new Error('central directory size mismatch');
+  return entries;
+}
+
+/** Read one entry, verifying uncompressed size and CRC-32. */
+function readEntry(buf, e) {
+  const p = e.offset;
+  if (buf.readUInt32LE(p) !== ZIP_LOCAL) throw new Error('bad local file header');
+  const s = p + 30 + buf.readUInt16LE(p + 26) + buf.readUInt16LE(p + 28);
+  const raw = buf.subarray(s, s + e.compSize);
+  let data;
+  if (e.method === 0) data = raw;
+  else if (e.method === 8) data = zlib.inflateRawSync(raw);
+  else throw new Error(`unsupported compression method ${e.method}`);
+  if (data.length !== e.plainSize) throw new Error(`size mismatch for ${e.name}`);
+  if (zlib.crc32(data) !== e.crc) throw new Error(`CRC mismatch for ${e.name}`);
+  return data;
+}
+
+function listEntries(zipPath) {
+  return parseZip(fs.readFileSync(zipPath)).map((e) => e.name).sort();
+}
+
+function readZipEntry(zipPath, name) {
+  const buf = fs.readFileSync(zipPath);
+  const e = parseZip(buf).find((x) => x.name === name);
+  if (!e) throw new Error(`entry not found: ${name}`);
+  return readEntry(buf, e).toString('utf8');
+}
+
+/** Packaging happy path */
+
+test('packages both targets with the exact allowlist, LICENSE, and overlay', () => {
   const root = makeRepoCopy();
   try {
-    const release = path.join(root, 'dist', 'release');
-    // Invoke the copied script: it resolves its repository root from its own
-    // location, so the copy is what keeps the build off the real repository.
-    const proc = runPackager(
-      [],
-      path.join(root, 'scripts', 'package-release.ps1'),
-      path.dirname(root),
-    );
+    const proc = runPackager(root);
     assert.equal(proc.status, 0, `packaging failed (exit ${proc.status}): ${proc.stderr}`);
 
-    for (const target of ['chrome', 'firefox']) {
+    const release = path.join(root, 'dist', 'release');
+    for (const target of TARGETS) {
       const zip = path.join(release, `zebra-stripes-${target}-${VERSION}.zip`);
-      assert.ok(fs.existsSync(zip), `${path.basename(zip)} must exist`);
-      assert.deepEqual(
-        listEntries(zip),
-        EXPECTED_ENTRIES,
-        `${target} archive must contain exactly the staged allowlist plus LICENSE`,
-      );
+      assert.ok(fs.existsSync(zip), `${target} archive must exist`);
+      assert.deepEqual(listEntries(zip), EXPECTED_ENTRIES,
+        `${target} archive must contain exactly the staged allowlist plus LICENSE`);
     }
 
-    // The chrome manifest inside the archive is byte-identical to the
-    // repository source; the firefox manifest carries the gecko overlay.
     const chromeZip = path.join(release, `zebra-stripes-chrome-${VERSION}.zip`);
     const firefoxZip = path.join(release, `zebra-stripes-firefox-${VERSION}.zip`);
 
-    assert.equal(
-      readZipEntry(chromeZip, 'manifest.json'),
+    // The chrome manifest is byte-identical to the repository source; the
+    // firefox manifest carries the checked-in gecko overlay.
+    assert.equal(readZipEntry(chromeZip, 'manifest.json'),
       fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'),
-      'chrome archive manifest must be byte-identical to the repository source',
-    );
+      'chrome archive manifest must be byte-identical to the repository source');
     const firefoxManifest = JSON.parse(readZipEntry(firefoxZip, 'manifest.json'));
-    assert.equal(
-      firefoxManifest.browser_specific_settings.gecko.id,
-      JSON.parse(
-        fs.readFileSync(path.join(ROOT, 'config', 'firefox.json'), 'utf8'),
-      ).browser_specific_settings.gecko.id,
-      'firefox archive must preserve the checked-in gecko overlay',
-    );
+    assert.equal(firefoxManifest.browser_specific_settings.gecko.id, OVERLAY.gecko.id,
+      'firefox archive must preserve the checked-in gecko overlay');
+    assert.deepEqual(firefoxManifest.browser_specific_settings.gecko_android, OVERLAY.gecko_android,
+      'firefox archive must preserve the Android overlay');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
-    // No signing or store metadata leaked into either archive.
-    for (const zip of [chromeZip, firefoxZip]) {
-      assert.ok(
-        !listEntries(zip).some((e) => /\.(pem|sig|crx|xpi)$/.test(e)),
-        'no signing/store artifacts may appear in release archives',
-      );
+test('an exact --tag v<version> is accepted', () => {
+  const root = makeRepoCopy();
+  try {
+    const proc = runPackager(root, ['--tag', `v${VERSION}`]);
+    assert.equal(proc.status, 0, `exact tag must be accepted, got: ${proc.stderr}`);
+    for (const target of TARGETS) {
+      const zip = path.join(root, 'dist', 'release', `zebra-stripes-${target}-${VERSION}.zip`);
+      assert.ok(fs.existsSync(zip), `${target} archive must exist for an exact tag`);
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('tag mismatch fails before building and preserves prior release artifacts', (t) => {
-  if (!havePwsh()) {
-    t.skip('pwsh not available on this host');
-    return;
-  }
+/** Preflight: table-driven failures before any build or write */
 
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zebra-release-test-'));
-  try {
-    fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
-    fs.copyFileSync(SCRIPT, path.join(root, 'scripts', 'package-release.ps1'));
-    fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify(MANIFEST, null, 2));
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(PKG, null, 2));
+const PREFLIGHT_CASES = [
+  { name: 'a mismatched tag', args: ['--tag', 'v9.9.9'],
+    stderr: /--tag 'v9\.9\.9' does not match/ },
+  { name: 'a tag missing the v prefix', args: ['--tag', VERSION],
+    stderr: /does not match manifest\.json\/package\.json version/ },
+  { name: 'a diverged package.json version', args: [],
+    stderr: /package\.json version '9\.9\.9' does not match manifest\.json version/,
+    mutate: (root) => {
+      const p = path.join(root, 'package.json');
+      const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+      pkg.version = '9.9.9';
+      fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+    } },
+  { name: 'a non-numeric manifest version', args: [],
+    stderr: /manifest\.json: version '0\.2\.6-beta' is not a dotted numeric version/,
+    mutate: (root) => {
+      const p = path.join(root, 'manifest.json');
+      const manifest = JSON.parse(fs.readFileSync(p, 'utf8'));
+      manifest.version = `${VERSION}-beta`;
+      fs.writeFileSync(p, JSON.stringify(manifest, null, 2) + '\n');
+    } },
+  { name: 'a missing manifest.json', args: [],
+    stderr: /manifest\.json: could not be read/,
+    mutate: (root) => fs.rmSync(path.join(root, 'manifest.json')) },
+];
 
-    // Prior artifacts from an earlier release must survive the mismatch.
-    const rel = path.join(root, 'dist', 'release');
-    fs.mkdirSync(rel, { recursive: true });
-    for (const target of ['chrome', 'firefox']) {
-      fs.writeFileSync(
-        path.join(rel, `zebra-stripes-${target}-0.0.1.zip`),
-        `prior ${target} archive`,
-      );
+for (const c of PREFLIGHT_CASES) {
+  test(`preflight rejects ${c.name}`, () => {
+    const root = makeRepoCopy();
+    try {
+      c.mutate?.(root);
+      const rel = seedPriorArtifacts(root);
+      const before = hashTree(path.join(root, 'dist'));
+
+      const proc = runPackager(root, c.args);
+      assert.equal(proc.status, 1, `must exit 1, got ${proc.status}: ${proc.stderr}`);
+      assert.match(proc.stderr, c.stderr);
+      assert.deepEqual(hashTree(path.join(root, 'dist')), before,
+        'no build or write may happen before the contract is satisfied');
+      assert.ok(!fs.readdirSync(rel).some((f) => f.includes(VERSION)),
+        'no archive for the rejected version may be written');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
-    const before = snapshot(rel);
+  });
+}
 
-    const proc = spawnSync(
-      PWSH,
-      ['-NoProfile', '-File', path.join(root, 'scripts', 'package-release.ps1'), '-Tag', 'v9.9.9'],
-      { encoding: 'utf8', cwd: root },
-    );
-    assert.equal(proc.status, 1, `expected exit 1, got ${proc.status}: ${proc.stdout}`);
-    assert.match(proc.stderr, /v9\.9\.9/, 'stderr must name the supplied tag');
-    assert.ok(
-      proc.stderr.includes(`expected 'v${VERSION}'`),
-      'stderr must name the expected tag from the manifest',
-    );
-
-    // No build or write happened: the seeded artifacts are untouched and
-    // no version-named archive was created.
-    assert.deepEqual(snapshot(rel), before, 'prior release artifacts must be untouched');
-    assert.ok(
-      !fs.readdirSync(rel).some((f) => f.includes(VERSION)),
-      'no archive for the mismatched run may be written',
-    );
+test('preflight validates both browser targets', (t) => {
+  const root = makeRepoCopy();
+  const outside = mkTmp('zebra-release-outside-');
+  try {
+    // chrome stays clean; only firefox is linked, so the loop must reach it.
+    fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
+    if (!trySymlink(path.join(root, 'dist', 'firefox'), outside, 'dir')) {
+      t.skip('platform cannot create directory symlinks');
+      return;
+    }
+    const proc = runPackager(root);
+    assert.equal(proc.status, 1, `must be rejected, got: ${proc.stderr}`);
+    assert.match(proc.stderr, /dist\/firefox validation failed/,
+      'the firefox target must be named, proving chrome passed');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
   }
+});
+
+/** Output safety: symlinks and junctions */
+
+test('dist/release symlinked outside the repository root is rejected', (t) => {
+  const root = makeRepoCopy();
+  const outside = mkTmp('zebra-release-outside-');
+  try {
+    fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
+    if (!trySymlink(path.join(root, 'dist', 'release'), outside, 'dir')) {
+      t.skip('platform cannot create directory symlinks');
+      return;
+    }
+    const proc = runPackager(root);
+    assert.equal(proc.status, 1, `a linked release directory must be rejected, got: ${proc.stderr}`);
+    assert.deepEqual(fs.readdirSync(outside), [], 'nothing may be written through the link');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('a symlinked release archive is rejected without writing through it', (t) => {
+  const root = makeRepoCopy();
+  const outside = mkTmp('zebra-release-outside-');
+  try {
+    const targetFile = path.join(outside, 'precious.zip');
+    fs.writeFileSync(targetFile, 'do not overwrite');
+    const rel = path.join(root, 'dist', 'release');
+    fs.mkdirSync(rel, { recursive: true });
+    const zipName = `zebra-stripes-chrome-${VERSION}.zip`;
+    if (!trySymlink(path.join(rel, zipName), targetFile, 'file')) {
+      t.skip('platform cannot create file symlinks');
+      return;
+    }
+    const proc = runPackager(root);
+    assert.equal(proc.status, 1, `the linked archive must be rejected, got: ${proc.stderr}`);
+    assert.equal(fs.readFileSync(targetFile, 'utf8'), 'do not overwrite',
+      'the symlink target outside the root must never be written through');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+/** Guard */
+
+test('the real repository package.json and manifest.json were not mutated', () => {
+  assert.equal(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'), REAL_PKG,
+    'no test may rewrite the real package.json');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'), REAL_MANIFEST,
+    'no test may rewrite the real manifest.json');
 });

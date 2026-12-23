@@ -5,7 +5,7 @@
  * Bump the Zebra Stripes extension version in both package.json and
  * manifest.json.
  *
- * Version contract (same as scripts/package-release.ps1): a numeric dotted
+ * Version contract (same as scripts/package-release.js): a numeric dotted
  * version matching ^\d+(\.\d+)*$. package.json and manifest.json versions
  * must be identical; a mismatch, malformed version, or invalid bump kind
  * aborts before either file is written.
