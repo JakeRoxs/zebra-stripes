@@ -149,7 +149,11 @@ test('package-release.ps1 packages both browser targets with LICENSE at the arch
     const release = path.join(root, 'dist', 'release');
     // Invoke the copied script: it resolves its repository root from its own
     // location, so the copy is what keeps the build off the real repository.
-    const proc = runPackager([], path.join(root, 'scripts', 'package-release.ps1'), root);
+    const proc = runPackager(
+      [],
+      path.join(root, 'scripts', 'package-release.ps1'),
+      path.dirname(root),
+    );
     assert.equal(proc.status, 0, `packaging failed (exit ${proc.status}): ${proc.stderr}`);
 
     for (const target of ['chrome', 'firefox']) {

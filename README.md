@@ -30,14 +30,13 @@ testing only (see below).
 2. Click **Add to Chrome** and confirm.
 3. Pin the extension to your toolbar so the popup is easy to reach.
 
-## Installing in Firefox (testing only)
+## Installing in Firefox
 
-Zebra Stripes for Firefox desktop is not listed on
-[Mozilla Add-ons](https://addons.mozilla.org/) and its package is not signed by
-Mozilla, so it is not available for normal end-user installation. A temporary
-desktop Firefox 140+ build is supported for local testing (Firefox for Android
-is not supported). Maintainers can build and load it using the instructions
-below.
+Zebra Stripes is not yet listed on [Mozilla Add-ons](https://addons.mozilla.org/),
+so its Firefox package is not yet signed for normal installation. The Firefox
+build targets desktop Firefox 140+ and Firefox for Android 142+. It has been
+smoke-tested on Firefox for Android (Fennec 162.0.0). Maintainers can build the
+extension and load it temporarily using the instructions below.
 
 ## Using the extension
 
@@ -86,14 +85,29 @@ Zebra Stripes is licensed under the [MIT License](LICENSE).
 Secondary information for people building the extension from source.
 
 Prerequisites: Node.js 24 or later. No dependency installation is needed.
+PowerShell 7 is also required to create release ZIPs.
 
 ```bash
 npm run build         # Chrome build, output in dist/chrome
 npm run build:firefox # Firefox build, output in dist/firefox
 npm test              # checks both Chrome and Firefox targets
+pwsh -NoProfile -File ./scripts/package-release.ps1 # release ZIPs in dist/release
 ```
 
 To temporarily load the Firefox build, open
 `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and
 select `dist/firefox/manifest.json`. Firefox removes temporary add-ons on
 restart. Firefox-specific build settings come from `config/firefox.json`.
+
+For Firefox for Android, connect a device with USB debugging enabled and turn
+on **Remote debugging via USB** in Firefox's Developer Tools settings. With
+`adb` installed and the device authorized, run:
+
+```powershell
+npx --yes web-ext run --source-dir dist/firefox --target firefox-android `
+  --android-device <adb-device-id> --firefox-apk org.mozilla.firefox
+```
+
+Use the Android Firefox package installed on the device in `--firefox-apk`
+(for example, `org.mozilla.fennec_fdroid` for Fennec F-Droid). This installs a
+temporary test add-on; it is not the AMO release package.

@@ -134,11 +134,13 @@ function Invoke-NpmBuild {
     Write-Output "package-release: npm run $ScriptName"
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
+    Push-Location $Root
     try {
         $output = & npm run $ScriptName 2>&1
         $code = $LASTEXITCODE
     }
     finally {
+        Pop-Location
         $ErrorActionPreference = $previous
     }
     foreach ($line in $output) { Write-Output $line }
