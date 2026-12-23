@@ -193,7 +193,7 @@ test('staged manifest is valid and declares Manifest V3', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3, 'manifest_version must be 3');
   assert.equal(manifest.name, 'Zebra Stripes');
-  assert.ok(Array.isArray(manifest.permissions));
+  assert.deepEqual(manifest.permissions, ['storage', 'activeTab']);
 });
 
 test('every manifest-referenced path exists in the staged output', () => {

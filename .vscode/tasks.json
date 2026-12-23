@@ -1,0 +1,118 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "versionBump",
+      "type": "pickString",
+      "description": "Choose the version component to bump",
+      "options": [
+        "patch",
+        "minor",
+        "major"
+      ],
+      "default": "patch"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "Build Chrome dev extension",
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/build.js"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Build Firefox dev extension",
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/build.js",
+        "--target",
+        "firefox"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Build Chrome and Firefox dev extensions",
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/dev-workflow.js",
+        "build"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Verify dev build versions",
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/dev-workflow.js",
+        "verify"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Bump version and rebuild both",
+      "type": "process",
+      "command": "node",
+      "args": [
+        "scripts/dev-workflow.js",
+        "bump-and-build",
+        "${input:versionBump}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run tests",
+      "type": "npm",
+      "script": "test",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Package Chrome and Firefox release ZIPs",
+      "type": "process",
+      "command": "pwsh",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/scripts/package-release.ps1"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Prepare release (tests and ZIPs)",
+      "dependsOn": [
+        "Run tests",
+        "Package Chrome and Firefox release ZIPs"
+      ],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    }
+  ]
+}

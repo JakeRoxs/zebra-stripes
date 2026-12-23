@@ -216,7 +216,10 @@ test('tag mismatch fails before building and preserves prior release artifacts',
     );
     assert.equal(proc.status, 1, `expected exit 1, got ${proc.status}: ${proc.stdout}`);
     assert.match(proc.stderr, /v9\.9\.9/, 'stderr must name the supplied tag');
-    assert.match(proc.stderr, /v0\.2\.5/, 'stderr must name the expected tag from the manifest');
+    assert.ok(
+      proc.stderr.includes(`expected 'v${VERSION}'`),
+      'stderr must name the expected tag from the manifest',
+    );
 
     // No build or write happened: the seeded artifacts are untouched and
     // no version-named archive was created.
