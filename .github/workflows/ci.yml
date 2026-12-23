@@ -117,14 +117,23 @@ jobs:
         run: mkdir -p coverage
 
       # Node 24 emits LCOV for SonarQube. The verify matrix runs the
-      # plain `npm test` script, so this job generates its own report. Tests
-      # currently cover the build tooling only, not the extension source.
+      # plain `npm test` script, so this job generates its own report.
+      # Node's reporter records only source files loaded in-process.
       - name: Run tests with coverage
         run: >-
           node --experimental-test-coverage
           --test-reporter=lcov
           --test-reporter-destination=coverage/lcov.info
           --test "tests/*.test.js"
+
+      - name: Upload LCOV report for inspection
+        # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sonarqube-coverage-lcov
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
 
       - name: SonarQube scan
         # v8.5.1

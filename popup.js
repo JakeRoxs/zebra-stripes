@@ -323,3 +323,35 @@ init().catch((error) => {
     status.textContent = "Settings failed to load";
   }
 });
+
+// Classic Chrome popup script: the browser has no module system, so this
+// hook is inert there (`module` is undefined). Under Node (CommonJS) it lets
+// the test suite require this file directly so native V8 coverage can record
+// it; the exported helpers are the same closures the classic path uses.
+// NOTE: requiring this file runs `init()` at load time, so the test harness
+// must install fake document/chrome globals first and flush microtasks.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    getElements,
+    updateValueLabels,
+    setSiteControlsEnabled,
+    refreshSiteUiState,
+    readConfig,
+    writeConfig,
+    getCurrentHost,
+    getFormState,
+    scheduleStatusClear,
+    setStatus,
+    downloadTextFile,
+    exportConfigToFile,
+    parseImportedConfig,
+    readSelectedFile,
+    importConfigFromFile,
+    resetSiteToDefault,
+    resetAllSettings,
+    saveFromForm,
+    wireSaveHandlers,
+    populateForm,
+    init,
+  };
+}

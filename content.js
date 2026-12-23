@@ -115,3 +115,18 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 });
 
 refreshFromStorageGuarded();
+
+// Classic Chrome content script: the browser has no module system, so this
+// hook is inert there (`module` is undefined). Under Node (CommonJS) it lets
+// the test suite require this file directly so native V8 coverage can record
+// it; the exported helpers are the same closures the classic path uses.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    getHostCandidates,
+    resolveSiteOverrideForHost,
+    clearPreset,
+    applyPreset,
+    readStoredConfig,
+    refreshFromStorage,
+  };
+}

@@ -80,3 +80,15 @@ const ZSConfig = (() => {
     normalizeConfig,
   };
 })();
+
+/**
+ * CommonJS export for Node-based unit tests (tests/config.test.js).
+ *
+ * This file is loaded as a classic script in the browser before its
+ * consumers; in that realm `module` does not exist, so the guard below is
+ * inert and classic-script semantics are preserved. The export is only
+ * meaningful when this file is required directly by the Node test process.
+ */
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = ZSConfig;
+}
