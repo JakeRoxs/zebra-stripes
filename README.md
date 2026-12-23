@@ -9,8 +9,8 @@ element. The stripes are tinted from the site's own theme colors, so they blend
 in instead of clashing with the page.
 
 The extension is available on the [Chrome Web Store](https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc).
-A Firefox desktop build also exists, but it is intended for temporary and local
-testing only (see below).
+A Firefox build is also available for temporary testing and can be packaged
+for submission to [Mozilla Add-ons](https://addons.mozilla.org/).
 
 ## Features
 
@@ -32,11 +32,11 @@ testing only (see below).
 
 ## Installing in Firefox
 
-Zebra Stripes is not yet listed on [Mozilla Add-ons](https://addons.mozilla.org/),
-so its Firefox package is not yet signed for normal installation. The Firefox
-build targets desktop Firefox 140+ and Firefox for Android 142+. It has been
-smoke-tested on Firefox for Android (Fennec 162.0.0). Maintainers can build the
-extension and load it temporarily using the instructions below.
+Once published, Zebra Stripes will be available from its
+[Mozilla Add-ons listing](https://addons.mozilla.org/en-US/firefox/addon/zebra-stripes-ext/).
+Until then, maintainers can build and load it temporarily using the instructions
+below. The build targets desktop Firefox 140+ and Firefox for Android 142+ and
+has been smoke-tested on Firefox for Android (Fennec 162.0.0).
 
 ## Using the extension
 
@@ -126,3 +126,52 @@ Replace `emulator-5554` with your device's serial from `adb devices`. Use the
 Android Firefox package installed on the device in `--firefox-apk` (for
 example, `org.mozilla.fennec_fdroid` for Fennec F-Droid). This installs a
 temporary test add-on; it is not the AMO release package.
+
+## Releasing and store submissions
+
+Releases are packaged automatically by GitHub Actions. The repository produces
+**unsigned** ZIP archives that are uploaded to the Chrome Web Store and Mozilla
+Add-ons by hand; signing for Firefox happens on Mozilla's side after AMO
+submission.
+
+### Manual release runs
+
+Once the [`Release`](.github/workflows/release.yml) workflow is on the default
+branch, a maintainer with write access can open **Actions → Release → Run
+workflow** to produce store ZIPs and GitHub Releases:
+
+- **Use workflow from**: choose `main` or another branch you want to build.
+- **tag**: leave blank to build the selected commit and infer `v<version>` from
+  its `manifest.json` and `package.json`. Enter an existing tag (for example
+  `v0.2.6`) to build that tag instead.
+- **publish**: leave unchecked for store ZIPs only. Check it to attach both
+  ZIPs to a GitHub Release. If **tag** is blank, publishing creates the
+  inferred tag on the tested commit if needed. The workflow fails rather than
+  moving an existing tag or replacing release assets.
+
+After packaging succeeds, download `zebra-stripes-release` from the workflow
+run's **Artifacts** section. Extract that download and use the two inner
+`zebra-stripes-chrome-<version>.zip` and `zebra-stripes-firefox-<version>.zip`
+files, not the outer artifact ZIP.
+
+Pushing a `v*` tag still runs the tests, builds the ZIPs, and creates a GitHub
+Release with those same ZIPs attached. Whenever you supply a tag, it must match
+the version in the tagged `manifest.json` and `package.json` exactly.
+
+### Uploading to the stores
+
+- **Chrome Web Store**: upload `zebra-stripes-chrome-<version>.zip` through the
+  Chrome Developer Dashboard.
+- **Mozilla Add-ons (AMO)**: upload `zebra-stripes-firefox-<version>.zip`. Mozilla
+  signs the package after review; the ZIP produced by this repository is unsigned.
+
+Before submitting an update, commit a version higher than the version currently
+listed in the store. The `package.json` and `manifest.json` versions must remain
+synchronized; the packager and workflows reject any mismatch. `node scripts/bump-version.js patch`
+updates both files together.
+
+Official documentation:
+
+- [Publish in the Chrome Web Store](https://developer.chrome.com/docs/webstore/publish)
+- [Submitting an add-on](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/)
+- [Signing and distribution overview](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
