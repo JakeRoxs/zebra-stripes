@@ -157,7 +157,10 @@ $ExpectedStaged = @(
     'popup.html'
     'popup.js'
     'popup.css'
-    'icons/zebra-stripes.png'
+    'icons/zebra-stripes16.png'
+    'icons/zebra-stripes32.png'
+    'icons/zebra-stripes48.png'
+    'icons/zebra-stripes128.png'
 )
 
 function Get-StagedFiles {

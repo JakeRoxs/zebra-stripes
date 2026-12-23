@@ -17,36 +17,54 @@
     {
       "label": "Build Chrome dev extension",
       "type": "process",
-      "command": "node",
+      "command": "pwsh",
       "args": [
-        "scripts/build.js"
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/scripts/vscode-task.ps1",
+        "chrome"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": false
       },
       "problemMatcher": []
     },
     {
       "label": "Build Firefox dev extension",
       "type": "process",
-      "command": "node",
+      "command": "pwsh",
       "args": [
-        "scripts/build.js",
-        "--target",
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/scripts/vscode-task.ps1",
         "firefox"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": false
       },
       "problemMatcher": []
     },
     {
       "label": "Build Chrome and Firefox dev extensions",
       "type": "process",
-      "command": "node",
+      "command": "pwsh",
       "args": [
-        "scripts/dev-workflow.js",
-        "build"
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/scripts/vscode-task.ps1",
+        "build-both"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -55,40 +73,77 @@
         "kind": "build",
         "isDefault": true
       },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": false
+      },
       "problemMatcher": []
     },
     {
       "label": "Verify dev build versions",
       "type": "process",
-      "command": "node",
+      "command": "pwsh",
       "args": [
-        "scripts/dev-workflow.js",
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/scripts/vscode-task.ps1",
         "verify"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": false
       },
       "problemMatcher": []
     },
     {
       "label": "Bump version and rebuild both",
       "type": "process",
-      "command": "node",
+      "command": "pwsh",
       "args": [
-        "scripts/dev-workflow.js",
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/scripts/vscode-task.ps1",
         "bump-and-build",
         "${input:versionBump}"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
       },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": false
+      },
       "problemMatcher": []
     },
     {
       "label": "Run tests",
-      "type": "npm",
-      "script": "test",
+      "type": "process",
+      "command": "pwsh",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/scripts/vscode-task.ps1",
+        "test"
+      ],
       "group": "test",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": false
+      },
       "problemMatcher": []
     },
     {
@@ -98,20 +153,39 @@
       "args": [
         "-NoProfile",
         "-File",
-        "${workspaceFolder}/scripts/package-release.ps1"
+        "${workspaceFolder}/scripts/vscode-task.ps1",
+        "package"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": false
       },
       "problemMatcher": []
     },
     {
       "label": "Prepare release (tests and ZIPs)",
-      "dependsOn": [
-        "Run tests",
-        "Package Chrome and Firefox release ZIPs"
+      "type": "process",
+      "command": "pwsh",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "${workspaceFolder}/scripts/vscode-task.ps1",
+        "prepare"
       ],
-      "dependsOrder": "sequence",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": false
+      },
       "problemMatcher": []
     }
   ]

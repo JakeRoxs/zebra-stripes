@@ -28,7 +28,10 @@ const EXPECTED_ENTRIES = [
   'LICENSE',
   'content.css',
   'content.js',
-  'icons/zebra-stripes.png',
+  'icons/zebra-stripes16.png',
+  'icons/zebra-stripes32.png',
+  'icons/zebra-stripes48.png',
+  'icons/zebra-stripes128.png',
   'manifest.json',
   'popup.css',
   'popup.html',
@@ -63,7 +66,10 @@ function makeRepoCopy() {
     'popup.html',
     'popup.js',
     'shared/config.js',
-    'icons/zebra-stripes.png',
+    'icons/zebra-stripes16.png',
+    'icons/zebra-stripes32.png',
+    'icons/zebra-stripes48.png',
+    'icons/zebra-stripes128.png',
   ]) {
     copy(rel);
   }
@@ -169,7 +175,9 @@ test('package-release.ps1 packages both browser targets with LICENSE at the arch
     const firefoxManifest = JSON.parse(readZipEntry(firefoxZip, 'manifest.json'));
     assert.equal(
       firefoxManifest.browser_specific_settings.gecko.id,
-      'zebra-stripes@extensions.invalid',
+      JSON.parse(
+        fs.readFileSync(path.join(ROOT, 'config', 'firefox.json'), 'utf8'),
+      ).browser_specific_settings.gecko.id,
       'firefox archive must preserve the checked-in gecko overlay',
     );
 

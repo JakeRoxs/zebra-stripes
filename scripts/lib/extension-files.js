@@ -30,7 +30,10 @@ const EXTENSION_FILES = [
   'popup.html',
   'popup.js',
   'popup.css',
-  'icons/zebra-stripes.png',
+  'icons/zebra-stripes16.png',
+  'icons/zebra-stripes32.png',
+  'icons/zebra-stripes48.png',
+  'icons/zebra-stripes128.png',
 ];
 
 const ALLOWED = new Set(EXTENSION_FILES);
@@ -202,14 +205,18 @@ function validateTarget(root, target, expectedName = 'chrome') {
 
 /**
  * Validate the shape of a checked-in Firefox overlay config
- * (config/firefox.json). Only the browser_specific_settings.gecko overlay is
- * inspected; any other keys are ignored and never copied into the artifact.
+ * (config/firefox.json). Only the browser_specific_settings.gecko and
+ * browser_specific_settings.gecko_android overlays are inspected; any other
+ * keys are ignored and never copied into the artifact.
  *
  * The contract is deliberately narrow, matching this project only:
  *  - gecko.id: an email-shaped extension ID (<= 80 chars) or a brace-wrapped
  *    UUID
  *  - gecko.strict_min_version: a dotted numeric version string, no whitespace
  *  - gecko.data_collection_permissions.required: exactly ["none"]
+ *  - gecko_android: an object declaring Android compatibility (required by
+ *    AMO); its optional strict_min_version must be a dotted numeric version
+ *    string, no whitespace
  *
  * @returns {string[]} problems, empty when the overlay is valid
  */
@@ -218,60 +225,115 @@ const EMAIL_SHAPED_ID = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const BRACE_UUID = /^\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}$/;
 const DOTTED_NUMERIC = /^\d+(\.\d+)*$/;
 
+/** Prefix every overlay diagnostic so it names the checked-in config file. */
+function firefoxProblem(message) {
+  return `config/firefox.json: ${message}`;
+}
+
+/** Validate gecko.id against the AMO contract. Returns a problem message or null. */
+function validateGeckoId(id) {
+  if (!id) return 'gecko.id must be a non-empty string';
+  if (id.length > FIREFOX_ID_MAX_LENGTH) return `gecko.id must be at most ${FIREFOX_ID_MAX_LENGTH} characters`;
+  if (!EMAIL_SHAPED_ID.test(id) && !BRACE_UUID.test(id)) {
+    return 'gecko.id must be an email-shaped extension ID or a brace-wrapped UUID';
+  }
+  return null;
+}
+
+/** Validate a dotted numeric version string. Returns a problem message or null. */
+function validateDottedVersion(version, field) {
+  if (!version || !DOTTED_NUMERIC.test(version)) {
+    return `${field} must be a dotted numeric version string with no whitespace`;
+  }
+  return null;
+}
+
+/** Validate gecko.data_collection_permissions. Returns a problem message or null. */
+function validateDataCollectionPermissions(dcp) {
+  if (!dcp || typeof dcp !== 'object' || Array.isArray(dcp)) {
+    return 'gecko.data_collection_permissions must be an object';
+  }
+  if (!Array.isArray(dcp.required) || dcp.required.length !== 1 || dcp.required[0] !== 'none') {
+    return 'gecko.data_collection_permissions.required must be exactly ["none"]';
+  }
+  return null;
+}
+
+// AMO reads gecko_android to treat an extension as Android compatible.
+// It must be present; its strict_min_version is optional but must be valid
+// when given.
+/** Validate browser_specific_settings.gecko_android. Returns a problem message or null. */
+function validateGeckoAndroid(android) {
+  if (android === undefined || android === null) {
+    return 'missing browser_specific_settings.gecko_android object (required for Android compatibility)';
+  }
+  if (typeof android !== 'object' || Array.isArray(android)) {
+    return 'browser_specific_settings.gecko_android must be an object';
+  }
+  if (android.strict_min_version !== undefined) {
+    const version = typeof android.strict_min_version === 'string' ? android.strict_min_version : '';
+    return validateDottedVersion(version, 'gecko_android.strict_min_version');
+  }
+  return null;
+}
+
 function validateFirefoxOverlayConfig(config) {
   const problems = [];
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    return ['config/firefox.json: must be a JSON object'];
+    return [firefoxProblem('must be a JSON object')];
   }
   const bss = config.browser_specific_settings;
   if (!bss || typeof bss !== 'object' || Array.isArray(bss)) {
-    return ['config/firefox.json: missing browser_specific_settings object'];
+    return [firefoxProblem('missing browser_specific_settings object')];
   }
   const gecko = bss.gecko;
   if (!gecko || typeof gecko !== 'object' || Array.isArray(gecko)) {
-    return ['config/firefox.json: missing browser_specific_settings.gecko object'];
+    return [firefoxProblem('missing browser_specific_settings.gecko object')];
   }
 
-  const id = typeof gecko.id === 'string' ? gecko.id.trim() : '';
-  if (!id) {
-    problems.push('config/firefox.json: gecko.id must be a non-empty string');
-  } else if (id.length > FIREFOX_ID_MAX_LENGTH) {
-    problems.push(`config/firefox.json: gecko.id must be at most ${FIREFOX_ID_MAX_LENGTH} characters`);
-  } else if (!EMAIL_SHAPED_ID.test(id) && !BRACE_UUID.test(id)) {
-    problems.push(
-      'config/firefox.json: gecko.id must be an email-shaped extension ID or a brace-wrapped UUID',
-    );
-  }
+  const geckoIdProblem = validateGeckoId(typeof gecko.id === 'string' ? gecko.id.trim() : '');
+  if (geckoIdProblem) problems.push(firefoxProblem(geckoIdProblem));
 
-  const minVersion = typeof gecko.strict_min_version === 'string' ? gecko.strict_min_version : '';
-  if (!minVersion || !DOTTED_NUMERIC.test(minVersion)) {
-    problems.push('config/firefox.json: gecko.strict_min_version must be a dotted numeric version string with no whitespace');
-  }
+  const minVersionProblem = validateDottedVersion(
+    typeof gecko.strict_min_version === 'string' ? gecko.strict_min_version : '',
+    'gecko.strict_min_version',
+  );
+  if (minVersionProblem) problems.push(firefoxProblem(minVersionProblem));
 
-  const dcp = gecko.data_collection_permissions;
-  if (!dcp || typeof dcp !== 'object' || Array.isArray(dcp)) {
-    problems.push('config/firefox.json: gecko.data_collection_permissions must be an object');
-  } else if (
-    !Array.isArray(dcp.required) ||
-    dcp.required.length !== 1 ||
-    dcp.required[0] !== 'none'
-  ) {
-    problems.push('config/firefox.json: gecko.data_collection_permissions.required must be exactly ["none"]');
-  }
+  const dcpProblem = validateDataCollectionPermissions(gecko.data_collection_permissions);
+  if (dcpProblem) problems.push(firefoxProblem(dcpProblem));
+
+  const androidProblem = validateGeckoAndroid(bss.gecko_android);
+  if (androidProblem) problems.push(firefoxProblem(androidProblem));
+
   return problems;
 }
 
 /**
- * Structurally merge a validated gecko overlay into a manifest object. The
- * overlay wins on conflict; arrays are replaced wholesale, never merged.
- * Only browser_specific_settings.gecko is touched.
+ * Structurally merge a validated overlay into a manifest object. The overlay
+ * wins on conflict; arrays are replaced wholesale, never merged. Only the
+ * browser_specific_settings.gecko and browser_specific_settings.gecko_android
+ * sections are touched; data_collection_permissions stays under gecko only.
+ *
+ * @param {object} manifest the root manifest to merge into
+ * @param {object} browserSpecificSettings the validated overlay's
+ *   browser_specific_settings section
  */
-function mergeFirefoxOverlay(manifest, gecko) {
+function mergeFirefoxOverlay(manifest, browserSpecificSettings) {
   const merged = { ...manifest };
   const base = merged.browser_specific_settings ?? {};
+  const geckoOverlay = browserSpecificSettings.gecko ?? {};
+  const androidOverlay = browserSpecificSettings.gecko_android ?? {};
   merged.browser_specific_settings = {
     ...base,
-    gecko: { ...(typeof base.gecko === 'object' && base.gecko !== null ? base.gecko : {}), ...gecko },
+    gecko: {
+      ...(typeof base.gecko === 'object' && base.gecko !== null ? base.gecko : {}),
+      ...geckoOverlay,
+    },
+    gecko_android: {
+      ...(typeof base.gecko_android === 'object' && base.gecko_android !== null ? base.gecko_android : {}),
+      ...androidOverlay,
+    },
   };
   return merged;
 }

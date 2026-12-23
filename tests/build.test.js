@@ -116,7 +116,10 @@ test('collectManifestRefs extracts the expected references', () => {
   assert.deepEqual(refs, [
     'content.css',
     'content.js',
-    'icons/zebra-stripes.png',
+    'icons/zebra-stripes128.png',
+    'icons/zebra-stripes16.png',
+    'icons/zebra-stripes32.png',
+    'icons/zebra-stripes48.png',
     'popup.html',
     'shared/config.js',
   ]);
@@ -134,7 +137,7 @@ test('reference sorting is deterministic UTF-16 code-unit order', () => {
 test('backslash-normalized references are matched against the allowlist', () => {
   // S7781 regression guard: replaceAll('\\', '/') must normalize Windows-
   // style separators identically to the previous global regex.
-  const known = findUnknownManifestRefs({ action: { default_popup: 'icons\\zebra-stripes.png' } });
+  const known = findUnknownManifestRefs({ action: { default_popup: 'icons\\zebra-stripes16.png' } });
   assert.deepEqual(known, [], 'normalized known reference must not be flagged');
 
   const drifted = findUnknownManifestRefs({ action: { default_popup: 'content\\js' } });
@@ -165,6 +168,21 @@ test('validateTarget fails closed when the inspection error has no code', () => 
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('every declared icon size maps to a file with matching pixel dimensions', () => {
+  // AMO validator rejects a declared size whose file has different pixel
+  // dimensions. Read the PNG IHDR directly (no deps) and compare.
+  const manifest = readManifest();
+  const declared = { ...manifest.icons, ...manifest.action.default_icon };
+  for (const [size, rel] of Object.entries(declared)) {
+    const abs = path.join(ROOT, ...rel.split('/'));
+    assert.ok(fs.existsSync(abs), `${rel} must exist for declared size ${size}`);
+    const header = fs.readFileSync(abs).subarray(0, 24);
+    // PNG IHDR: width at bytes 16-19, height at 20-23, big-endian.
+    assert.equal(header.readUInt32BE(16), Number(size), `${rel} width must be ${size}px`);
+    assert.equal(header.readUInt32BE(20), Number(size), `${rel} height must be ${size}px`);
   }
 });
 
@@ -212,8 +230,9 @@ test('unrelated repository files are excluded from the build', () => {
   const actual = new Set(listFiles(DIST));
   const topLevel = new Set(listFiles(DIST).map((f) => f.split('/')[0]));
 
-  // Unreferenced icon present in the repository but not in the manifest.
-  assert.ok(!actual.has('icons/zebra-stripes128.png'), 'unreferenced icon must be excluded');
+  // Unreferenced icon present in the repository but not in the manifest: the
+  // original 1000x1000 master icon is kept as source but never staged.
+  assert.ok(!actual.has('icons/zebra-stripes.png'), 'unreferenced master icon must be excluded');
   // Build tooling and metadata must not leak into the staged extension.
   for (const excluded of ['package.json', 'package-lock.json']) {
     assert.ok(!actual.has(excluded), `${excluded} must be excluded`);
@@ -297,14 +316,14 @@ test('symlinked source asset is rejected before any wipe', () => {
 
     const outside = path.join(tmp, 'outside');
     fs.mkdirSync(outside, { recursive: true });
-    fs.writeFileSync(path.join(outside, 'zebra-stripes.png'), 'evil');
+    fs.writeFileSync(path.join(outside, 'zebra-stripes16.png'), 'evil');
 
     fs.rmSync(path.join(realRoot, 'icons'), { recursive: true, force: true });
     fs.symlinkSync(outside, path.join(realRoot, 'icons'), 'junction');
 
     const problems = validateSourceFiles(realRoot);
     assert.ok(
-      problems.some((p) => p.includes('icons/zebra-stripes.png')),
+      problems.some((p) => p.includes('icons/zebra-stripes16.png')),
       `linked asset must be reported, got: ${problems.join('; ')}`,
     );
     assert.ok(
@@ -438,10 +457,19 @@ test('validateTarget fails closed on inspection errors other than missing', () =
 // ---------------------------------------------------------------------------
 
 /** Deterministic synthetic overlay used by fixture tests. */
-const FIREFOX_OVERLAY = {
+const FIREFOX_GECKO = {
   id: 'zebra-stripes-test@example.com',
   strict_min_version: '140.0',
   data_collection_permissions: { required: ['none'] },
+};
+
+/** Firefox for Android declares its own minimum version separately. */
+const FIREFOX_GECKO_ANDROID = { strict_min_version: '140.0' };
+
+/** The full browser_specific_settings overlay written into fixtures. */
+const FIREFOX_OVERLAY = {
+  gecko: FIREFOX_GECKO,
+  gecko_android: FIREFOX_GECKO_ANDROID,
 };
 
 /** Fixture root with a synthetic valid Firefox overlay config. */
@@ -451,20 +479,26 @@ function makeFirefoxFixture(overlay = FIREFOX_OVERLAY) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, 'firefox.json'),
-    JSON.stringify({ browser_specific_settings: { gecko: overlay } }, null, 2),
+    JSON.stringify({ browser_specific_settings: overlay }, null, 2),
   );
   return root;
 }
 
 test('validateFirefoxOverlayConfig accepts the contract shape and rejects bad shapes', () => {
-  assert.deepEqual(validateFirefoxOverlayConfig({ browser_specific_settings: { gecko: FIREFOX_OVERLAY } }), []);
+  assert.deepEqual(validateFirefoxOverlayConfig({ browser_specific_settings: FIREFOX_OVERLAY }), []);
   // Brace-wrapped UUID ids are also accepted.
   assert.deepEqual(
     validateFirefoxOverlayConfig({
       browser_specific_settings: {
-        gecko: { ...FIREFOX_OVERLAY, id: '{6f2c1a4b-9d3e-4f70-8b1a-2c5d6e7f8a90}' },
+        ...FIREFOX_OVERLAY,
+        gecko: { ...FIREFOX_GECKO, id: '{6f2c1a4b-9d3e-4f70-8b1a-2c5d6e7f8a90}' },
       },
     }),
+    [],
+  );
+  // gecko_android may omit strict_min_version; AMO only requires the object.
+  assert.deepEqual(
+    validateFirefoxOverlayConfig({ browser_specific_settings: { gecko: FIREFOX_GECKO, gecko_android: {} } }),
     [],
   );
 
@@ -475,6 +509,11 @@ test('validateFirefoxOverlayConfig accepts the contract shape and rejects bad sh
     { browser_specific_settings: 'no' },
     { browser_specific_settings: {} },
     { browser_specific_settings: { gecko: null } },
+    // Missing gecko_android: AMO treats the extension as desktop-only.
+    { browser_specific_settings: { gecko: FIREFOX_GECKO } },
+    // Wrong type for gecko_android.
+    { browser_specific_settings: { gecko: FIREFOX_GECKO, gecko_android: 'yes' } },
+    { browser_specific_settings: { gecko: FIREFOX_GECKO, gecko_android: [] } },
     // Empty and unknown ids.
     { browser_specific_settings: { gecko: { id: '' } } },
     { browser_specific_settings: { gecko: { id: 42 } } },
@@ -486,6 +525,10 @@ test('validateFirefoxOverlayConfig accepts the contract shape and rejects bad sh
     { browser_specific_settings: { gecko: { id: 'x@y.com', strict_min_version: 'not-a-version' } } },
     { browser_specific_settings: { gecko: { id: 'x@y.com', strict_min_version: '140. 0' } } },
     { browser_specific_settings: { gecko: { id: 'x@y.com', strict_min_version: '' } } },
+    // Android version contract.
+    { browser_specific_settings: { gecko: FIREFOX_GECKO, gecko_android: { strict_min_version: 140 } } },
+    { browser_specific_settings: { gecko: FIREFOX_GECKO, gecko_android: { strict_min_version: '140. 0' } } },
+    { browser_specific_settings: { gecko: FIREFOX_GECKO, gecko_android: { strict_min_version: '' } } },
     // Data collection contract: exactly ["none"].
     { browser_specific_settings: { gecko: { id: 'x@y.com', strict_min_version: '140.0' } } },
     {
@@ -522,15 +565,33 @@ test('validateFirefoxOverlayConfig accepts the contract shape and rejects bad sh
   }
 });
 
-test('mergeFirefoxOverlay adds only the gecko overlay and never mutates the input', () => {
+test('validateFirefoxOverlayConfig reports each gecko_android problem distinctly', () => {
+  const missing = validateFirefoxOverlayConfig({ browser_specific_settings: { gecko: FIREFOX_GECKO } });
+  assert.ok(
+    missing.some((p) => p.includes('gecko_android')),
+    `missing gecko_android must be named, got: ${missing.join('; ')}`,
+  );
+  const badVersion = validateFirefoxOverlayConfig({
+    browser_specific_settings: { gecko: FIREFOX_GECKO, gecko_android: { strict_min_version: '140. 0' } },
+  });
+  assert.ok(
+    badVersion.some((p) => p.includes('gecko_android.strict_min_version')),
+    `bad Android version must be named, got: ${badVersion.join('; ')}`,
+  );
+});
+
+test('mergeFirefoxOverlay adds the gecko and gecko_android overlays and never mutates the input', () => {
   const manifest = { manifest_version: 3, name: 'Zebra Stripes' };
   const merged = mergeFirefoxOverlay(manifest, FIREFOX_OVERLAY);
   assert.deepEqual(merged, {
     manifest_version: 3,
     name: 'Zebra Stripes',
-    browser_specific_settings: { gecko: FIREFOX_OVERLAY },
+    browser_specific_settings: FIREFOX_OVERLAY,
   });
   assert.deepEqual(manifest, { manifest_version: 3, name: 'Zebra Stripes' }, 'input must not be mutated');
+
+  // data_collection_permissions must not be duplicated onto gecko_android.
+  assert.ok(!('data_collection_permissions' in merged.browser_specific_settings.gecko_android));
 });
 
 test('firefox build stages exactly the expected files', () => {
@@ -551,7 +612,7 @@ test('firefox build stages exactly the expected files', () => {
   }
 });
 
-test('firefox staged manifest differs from the root manifest only by the gecko overlay', () => {
+test('firefox staged manifest differs from the root manifest only by the overlay', () => {
   const root = makeFirefoxFixture();
   try {
     const result = runBuildCli(root, 'firefox');
@@ -564,7 +625,7 @@ test('firefox staged manifest differs from the root manifest only by the gecko o
     );
     assert.deepEqual(staged, {
       ...repoManifest,
-      browser_specific_settings: { gecko: FIREFOX_OVERLAY },
+      browser_specific_settings: FIREFOX_OVERLAY,
     });
     // The overlay config file itself must not leak into the artifact.
     assert.ok(
@@ -652,7 +713,7 @@ test('missing firefox overlay fails validation before any wipe', () => {
 });
 
 test('invalid firefox overlay fails validation before any wipe', () => {
-  const root = makeFirefoxFixture({ id: '', strict_min_version: '140.0' });
+  const root = makeFirefoxFixture({ gecko: { id: '', strict_min_version: '140.0' }, gecko_android: FIREFOX_GECKO_ANDROID });
   try {
     const seedDir = path.join(root, 'dist', 'firefox');
     fs.mkdirSync(seedDir, { recursive: true });
@@ -662,6 +723,47 @@ test('invalid firefox overlay fails validation before any wipe', () => {
     const result = runBuildCli(root, 'firefox');
     assert.equal(result.status, 1, 'invalid overlay must exit nonzero');
     assert.match(result.stderr, /gecko\.id/, 'stderr must name the offending field');
+    assert.ok(!result.stdout.includes('staged'), 'no staging summary for a failed build');
+    assert.deepEqual(snapshot(seedDir), before, 'prior dist/firefox must be untouched');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('invalid gecko_android strict_min_version fails validation before any wipe', () => {
+  // AMO reads gecko_android to decide Android compatibility; a bad Android
+  // minimum version must be caught before any output is wiped.
+  const root = makeFirefoxFixture({
+    gecko: FIREFOX_GECKO,
+    gecko_android: { strict_min_version: '140. 0' },
+  });
+  try {
+    const seedDir = path.join(root, 'dist', 'firefox');
+    fs.mkdirSync(seedDir, { recursive: true });
+    fs.writeFileSync(path.join(seedDir, 'prior-output.txt'), 'previous firefox build');
+    const before = snapshot(seedDir);
+
+    const result = runBuildCli(root, 'firefox');
+    assert.equal(result.status, 1, 'invalid gecko_android version must exit nonzero');
+    assert.match(result.stderr, /gecko_android\.strict_min_version/, 'stderr must name the offending field');
+    assert.ok(!result.stdout.includes('staged'), 'no staging summary for a failed build');
+    assert.deepEqual(snapshot(seedDir), before, 'prior dist/firefox must be untouched');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('missing gecko_android overlay fails validation before any wipe', () => {
+  const root = makeFirefoxFixture({ gecko: FIREFOX_GECKO });
+  try {
+    const seedDir = path.join(root, 'dist', 'firefox');
+    fs.mkdirSync(seedDir, { recursive: true });
+    fs.writeFileSync(path.join(seedDir, 'prior-output.txt'), 'previous firefox build');
+    const before = snapshot(seedDir);
+
+    const result = runBuildCli(root, 'firefox');
+    assert.equal(result.status, 1, 'missing gecko_android must exit nonzero');
+    assert.match(result.stderr, /gecko_android/, 'stderr must name the offending section');
     assert.ok(!result.stdout.includes('staged'), 'no staging summary for a failed build');
     assert.deepEqual(snapshot(seedDir), before, 'prior dist/firefox must be untouched');
   } finally {
@@ -695,9 +797,9 @@ test('repository firefox build stages the checked-in overlay into dist/firefox',
   assert.deepEqual(listFiles(distFirefoxFolder), EXTENSION_FILES.slice().sort());
 
   const repoManifest = readManifest();
-  const overlay = JSON.parse(fs.readFileSync(overlayPath, 'utf8')).browser_specific_settings.gecko;
+  const overlay = JSON.parse(fs.readFileSync(overlayPath, 'utf8')).browser_specific_settings;
   const staged = JSON.parse(fs.readFileSync(path.join(distFirefoxFolder, 'manifest.json'), 'utf8'));
-  assert.deepEqual(staged, { ...repoManifest, browser_specific_settings: { gecko: overlay } });
+  assert.deepEqual(staged, { ...repoManifest, browser_specific_settings: overlay });
 
   // Shared runtime byte identity against the repository chrome output.
   assert.equal(runBuildCli(ROOT, 'chrome').status, 0);
@@ -718,4 +820,23 @@ test('repo chrome build remains unchanged with the firefox target present', () =
   assert.deepEqual(result.problems, []);
   assert.equal(result.target, 'chrome');
   assert.equal(sha256(path.join(ROOT, 'manifest.json')), sha256(path.join(DIST, 'manifest.json')));
+});
+
+test('checked-in firefox overlay declares gecko_android and chrome output omits it', () => {
+  // The first AMO release must declare Android compatibility so AMO does not
+  // treat the extension as desktop-only; device testing is not claimed here.
+  const overlay = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'firefox.json'), 'utf8')).browser_specific_settings;
+  assert.equal(overlay.gecko.id, 'zebra-stripes@jakesws.xyz');
+  assert.equal(overlay.gecko.strict_min_version, '140.0');
+  assert.deepEqual(overlay.gecko.data_collection_permissions, { required: ['none'] });
+  assert.deepEqual(overlay.gecko_android, { strict_min_version: '142.0' });
+  assert.ok(
+    !('data_collection_permissions' in overlay.gecko_android),
+    'data_collection_permissions belongs to gecko only',
+  );
+
+  // The chrome target must stay byte-identical and carry no overlay metadata.
+  assert.deepEqual(build().problems, []);
+  const chromeManifest = JSON.parse(fs.readFileSync(path.join(DIST, 'manifest.json'), 'utf8'));
+  assert.deepEqual(chromeManifest, readManifest(), 'chrome manifest must equal the root manifest');
 });

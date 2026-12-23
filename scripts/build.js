@@ -14,11 +14,12 @@
  *   chrome   (default) The root manifest.json is authoritative and copied
  *            byte-identical into the output.
  *   firefox  The root manifest.json is still authoritative; the staged
- *            manifest adds browser_specific_settings.gecko, merged
- *            structurally from the checked-in overlay config/firefox.json.
- *            The overlay itself is never copied into either artifact.
- *            Validation of the overlay happens before any output is wiped,
- *            so a missing or invalid overlay leaves prior output intact.
+ *            manifest adds browser_specific_settings.gecko and
+ *            .gecko_android, merged structurally from the checked-in
+ *            overlay config/firefox.json. The overlay itself is never
+ *            copied into either artifact. Validation of the overlay
+ *            happens before any output is wiped, so a missing or invalid
+ *            overlay leaves prior output intact.
  *
  * Each target is staged into its own directory; building one target never
  * touches the other.
@@ -81,7 +82,7 @@ function parseTarget(argv) {
 
 /**
  * Load and structurally validate the Firefox overlay config.
- * @returns {{ problems: string[], gecko: object|null }}
+ * @returns {{ problems: string[], browserSpecificSettings: object|null }}
  */
 function readFirefoxOverlay(root) {
   const overlayPath = path.join(root, ...FIREFOX_OVERLAY_REL);
@@ -110,13 +111,13 @@ function readFirefoxOverlay(root) {
     };
   }
   const problems = validateFirefoxOverlayConfig(config);
-  if (problems.length > 0) return { problems, gecko: null };
-  return { problems: [], gecko: config.browser_specific_settings.gecko };
+  if (problems.length > 0) return { problems, browserSpecificSettings: null };
+  return { problems: [], browserSpecificSettings: config.browser_specific_settings };
 }
 
 /**
  * Run every validation gate. Nothing is written or deleted until all pass.
- * @returns {{ problems: string[], manifest: object|null, gecko: object|null }}
+ * @returns {{ problems: string[], manifest: object|null, browserSpecificSettings: object|null }}
  */
 function validate(root, target) {
   const problems = [];
@@ -155,14 +156,14 @@ function validate(root, target) {
 
   // 5. The Firefox overlay must exist and be structurally valid. Checked
   //    before any wipe so a bad overlay preserves prior output.
-  let gecko = null;
+  let browserSpecificSettings = null;
   if (target === 'firefox') {
     const overlay = readFirefoxOverlay(root);
     problems.push(...overlay.problems);
-    gecko = overlay.gecko;
+    browserSpecificSettings = overlay.browserSpecificSettings;
   }
 
-  return { problems, manifest, gecko };
+  return { problems, manifest, browserSpecificSettings };
 }
 
 function copyFile(from, to) {
@@ -180,7 +181,7 @@ function build(root = DEFAULT_ROOT, target = DEFAULT_TARGET) {
     return { written: [], removed: [], problems: ['unknown target'], target };
   }
 
-  const { problems: sourceProblems, manifest, gecko } = validate(root, target);
+  const { problems: sourceProblems, manifest, browserSpecificSettings } = validate(root, target);
   if (sourceProblems.length > 0) {
     fail(
       `validation failed, dist/${target} was not touched:\n` +
@@ -212,8 +213,9 @@ function build(root = DEFAULT_ROOT, target = DEFAULT_TARGET) {
     const dst = path.join(resolvedTarget, ...rel.split('/'));
     if (rel === MANIFEST_NAME && target === 'firefox') {
       // Root manifest is still authoritative; the overlay only adds the
-      // gecko section. Chrome output remains byte-identical to the source.
-      const merged = mergeFirefoxOverlay(manifest, gecko);
+      // browser_specific_settings.gecko and .gecko_android sections. Chrome
+      // output remains byte-identical to the source.
+      const merged = mergeFirefoxOverlay(manifest, browserSpecificSettings);
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.writeFileSync(dst, JSON.stringify(merged, null, 2) + '\n');
     } else {
