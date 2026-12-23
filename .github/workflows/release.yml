@@ -4,11 +4,18 @@ name: Release
 # Tag contract:
 #   push event         -> github.ref_name; the tag already exists
 #   explicit tag input  -> must already exist; never created implicitly
-#   blank tag + publish -> infer v<version> from the source; create the tag on
-#                          the tested commit only if it is absent
-#   blank tag, no publish -> artifact-only; no repository writes
+#   blank tag           -> infer v<version> from the source; the tag is
+#                          created on the tested commit if it is absent,
+#                          even when the release is a draft
 #
-# The verify job resolves the tag and the tested commit. The publish job has
+# Release contract:
+#   push event          -> published stable release (no draft/prerelease flag)
+#   manual dispatch      -> always a GitHub Release draft; prerelease: true
+#                           additionally marks it a prerelease
+#   manual runs never auto-publish
+#   an existing release (draft or published) is never overwritten
+#
+# The verify job resolves the tag and the tested commit. The release job has
 # contents: write and runs no repository code; it uses gh and jq only.
 
 "on":
@@ -19,11 +26,14 @@ name: Release
       tag:
         description: >-
           Version tag to release, such as v1.2.3. Leave blank to infer it from
-          the source; the tag is only created when publish is checked.
+          the source; the inferred tag is created on the tested commit if it
+          does not already exist, even for a draft release.
         type: string
         required: false
-      publish:
-        description: 'Create the GitHub Release (off = artifact-only run)'
+      prerelease:
+        description: >-
+          Mark the release a prerelease. Manual runs always create a draft
+          release; this only flags the draft as a prerelease.
         type: boolean
         default: false
 
@@ -116,9 +126,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish GitHub Release
+    name: Create GitHub Release
     needs: verify
-    if: github.event_name == 'push' || inputs.publish == true
     runs-on: ubuntu-latest
     concurrency:
       group: release-publish-${{ needs.verify.outputs.tag }}
@@ -130,6 +139,8 @@ jobs:
       TAG: ${{ needs.verify.outputs.tag }}
       COMMIT: ${{ needs.verify.outputs.commit }}
       TAG_SUPPLIED: ${{ needs.verify.outputs.tag_supplied }}
+      EVENT_NAME: ${{ github.event_name }}
+      PRERELEASE: ${{ inputs.prerelease == true }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Download release artifacts
@@ -140,6 +151,9 @@ jobs:
           path: dist/release
 
       # Everything that mutates the repository happens after these checks.
+      # `gh release view` matches drafts by pending tag as well as published
+      # releases (verified against the gh CLI source), so this guard covers
+      # both and no clobber is possible.
       - name: Check artifacts and existing release
         run: |
           set -euo pipefail
@@ -149,7 +163,7 @@ jobs:
             [[ -f "$zip" ]] || { echo "Missing $zip" >&2; exit 1; }
           done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists." >&2
+            echo "Release $TAG already exists (draft or published); not overwriting." >&2
             exit 1
           fi
 
@@ -215,9 +229,19 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
+          flags=()
+          case "$EVENT_NAME" in
+            push) ;;
+            workflow_dispatch)
+              flags+=(--draft)
+              if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+              ;;
+            *) echo "Unsupported release event." >&2; exit 1 ;;
+          esac
           gh release create "$TAG" \
             "dist/release/zebra-stripes-chrome-${version}.zip" \
             "dist/release/zebra-stripes-firefox-${version}.zip" \
             --verify-tag \
             --title "Zebra Stripes $TAG" \
-            --generate-notes
+            --generate-notes \
+            "${flags[@]}"
