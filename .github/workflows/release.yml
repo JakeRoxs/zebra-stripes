@@ -40,7 +40,9 @@ name: Release
 permissions: {}
 
 concurrency:
-  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.tag || github.sha }}
+  group: >-
+    release-${{ github.event_name == 'push' && github.ref_name
+    || inputs.tag || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -53,7 +55,8 @@ jobs:
     permissions:
       contents: read
     env:
-      TAG_INPUT: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      TAG_INPUT: >-
+        ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       commit: ${{ steps.commit.outputs.commit }}
@@ -72,7 +75,9 @@ jobs:
         # v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          ref: >-
+            ${{ inputs.tag && format('refs/tags/{0}', inputs.tag)
+            || github.sha }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -101,7 +106,8 @@ jobs:
             printf 'tag=%s\n' "$tag"
             printf 'tag_supplied=%s\n' "$tag_supplied"
           } >> "$GITHUB_OUTPUT"
-          echo "Release tag: $tag ($([ "$tag_supplied" = true ] && echo supplied || echo inferred))"
+          echo "Release tag: $tag ($([ "$tag_supplied" = true ] && \
+            echo supplied || echo inferred))"
 
       - name: Run tests
         run: npm test
@@ -163,7 +169,8 @@ jobs:
             [[ -f "$zip" ]] || { echo "Missing $zip" >&2; exit 1; }
           done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists (draft or published); not overwriting." >&2
+            echo "Release $TAG already exists (draft or published);" \
+              "not overwriting." >&2
             exit 1
           fi
 
@@ -181,14 +188,20 @@ jobs:
             local sha="$1" type="$2" hops=0 out
             while [ "$type" = "tag" ]; do
               hops=$((hops + 1))
-              [ "$hops" -le 3 ] || { echo "Tag $TAG did not resolve to a commit." >&2; return 1; }
+              [ "$hops" -le 3 ] || {
+                echo "Tag $TAG did not resolve to a commit." >&2
+                return 1
+              }
               out="$(gh api "${api}/git/tags/$sha")" || {
                 echo "Could not read tag object $sha." >&2; return 1; }
               sha="$(printf '%s' "$out" | jq -r '.object.sha // empty')"
               type="$(printf '%s' "$out" | jq -r '.object.type // empty')"
               [ -n "$sha" ] || { echo "Malformed tag object." >&2; return 1; }
             done
-            [ "$type" = "commit" ] || { echo "Unexpected object type '$type'." >&2; return 1; }
+            [ "$type" = "commit" ] || {
+              echo "Unexpected object type '$type'." >&2
+              return 1
+            }
             PEEL_SHA="$sha"
           }
 
@@ -197,7 +210,9 @@ jobs:
           exact_ref() {
             local refs
             refs="$(gh api "${api}/git/matching-refs/tags/${TAG}")" || return 1
-            jq -c --arg ref "$ref" '[.[] | select(.ref == $ref)][0] // empty' <<< "$refs"
+            jq -c --arg ref "$ref" \
+              '[.[] | select(.ref == $ref)][0] // empty' \
+              <<< "$refs"
           }
 
           match="$(exact_ref)" || die "Could not look up tag $TAG."
@@ -209,11 +224,13 @@ jobs:
             if [ "$TAG_SUPPLIED" = true ]; then
               die "Tag $TAG does not exist and was supplied explicitly."
             fi
+            tag_create_error="Could not create tag $TAG (API error/conflict)."
             gh api --method POST "${api}/git/refs" \
               -f "ref=${ref}" -f "sha=${COMMIT}" >/dev/null \
-              || die "Could not create tag $TAG (concurrent create or API error)."
+              || die "$tag_create_error"
             echo "Created tag $TAG at ${COMMIT:0:7}."
-            match="$(exact_ref)" || die "Could not look up tag $TAG after creation."
+            match="$(exact_ref)" \
+              || die "Could not look up tag $TAG after creation."
             [ -n "$match" ] || die "Tag $TAG is missing after creation."
             sha="$(printf '%s' "$match" | jq -r '.object.sha')"
             type="$(printf '%s' "$match" | jq -r '.object.type')"
@@ -221,8 +238,9 @@ jobs:
           fi
 
           # Confirm the tag points at the commit that was tested. Never move it.
+          not_tested="not the tested commit ${COMMIT:0:7}."
           [ "$PEEL_SHA" = "$COMMIT" ] \
-            || die "Tag $TAG points at ${PEEL_SHA:0:7}, not the tested commit ${COMMIT:0:7}."
+            || die "Tag $TAG points at ${PEEL_SHA:0:7}, $not_tested"
           echo "Tag $TAG verified at the tested commit ${COMMIT:0:7}."
 
       - name: Create GitHub Release

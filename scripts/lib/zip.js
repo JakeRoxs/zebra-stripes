@@ -72,7 +72,7 @@ function createZip(entries) {
   for (const entry of entries) {
     validateEntryName(entry.name);
     if (!Buffer.isBuffer(entry.data)) {
-      throw new Error(`zip entry "${entry.name}" must have Buffer data`);
+      throw new TypeError(`zip entry "${entry.name}" must have Buffer data`);
     }
     if (entry.data.length > MAX_DATA_LENGTH) {
       throw new Error(`zip entry "${entry.name}" exceeds 4 GiB`);

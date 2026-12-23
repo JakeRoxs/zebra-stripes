@@ -18,6 +18,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
+const { createZip } = require('../scripts/lib/zip.js');
 
 const ROOT = path.join(__dirname, '..');
 const TARGETS = ['chrome', 'firefox'];
@@ -340,6 +341,15 @@ test('a symlinked release archive is rejected without writing through it', (t) =
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
   }
+});
+
+/** Direct zip writer guard */
+
+test('createZip rejects non-Buffer entry data with a TypeError', () => {
+  assert.throws(
+    () => createZip([{ name: 'a.txt', data: 'plain string' }]),
+    (err) => err instanceof TypeError && /must have Buffer data/.test(err.message)
+  );
 });
 
 /** Guard */
