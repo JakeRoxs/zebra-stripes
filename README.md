@@ -32,7 +32,7 @@ for submission to [Mozilla Add-ons](https://addons.mozilla.org/).
 
 ## Installing in Firefox
 
-Once published, Zebra Stripes will be available from its
+If Mozilla approves it, Zebra Stripes will be available from its
 [Mozilla Add-ons listing](https://addons.mozilla.org/en-US/firefox/addon/zebra-stripes-ext/).
 Until then, maintainers can build and load it temporarily using the instructions
 below. The build targets desktop Firefox 140+ and Firefox for Android 142+ and
