@@ -3,16 +3,16 @@
   Zebra Stripes
 </h1>
 
+[![Chrome Web Store — Add to Chrome][chrome-badge]][chrome-store]
+[![Firefox Add-ons — Awaiting approval][firefox-badge]][firefox-store]
+
+[![Extension version](https://img.shields.io/github/package-json/v/JakeRoxs/zebra-stripes?label=extension&color=blue)](https://github.com/JakeRoxs/zebra-stripes/releases)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_shield)
 
 Zebra Stripes is a small browser extension that makes tables easier to read by
 adding subtle, alternating row colors to tables inside a page's `<main>`
 element. The stripes are tinted from the site's own theme colors, so they blend
 in instead of clashing with the page.
-
-The extension is available on the [Chrome Web Store](https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc).
-A Firefox build is also available for temporary testing and can be packaged
-for submission to [Mozilla Add-ons](https://addons.mozilla.org/).
 
 ## Features
 
@@ -27,18 +27,17 @@ for submission to [Mozilla Add-ons](https://addons.mozilla.org/).
 
 ## Installing in Chrome
 
-1. Open the extension page on the
-   [Chrome Web Store](https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc).
+1. Open the extension page using the **Add to Chrome** badge above.
 2. Click **Add to Chrome** and confirm.
 3. Pin the extension to your toolbar so the popup is easy to reach.
 
 ## Installing in Firefox
 
-If Mozilla approves it, Zebra Stripes will be available from its
-[Mozilla Add-ons listing](https://addons.mozilla.org/en-US/firefox/addon/zebra-stripes-ext/).
-Until then, maintainers can build and load it temporarily using the instructions
-below. The build targets desktop Firefox 140+ and Firefox for Android 142+ and
-has been smoke-tested on Firefox for Android (Fennec 162.0.0).
+Zebra Stripes has been submitted to [Firefox Add-ons][firefox-store] and is
+awaiting Mozilla approval. Until it’s available, you can
+[build and load it temporarily](#for-maintainers). The build targets desktop
+Firefox 140+ and Firefox for Android 142+ and has been smoke-tested on Firefox
+for Android (Fennec 162.0.0).
 
 ## Using the extension
 
@@ -129,39 +128,9 @@ Android Firefox package installed on the device in `--firefox-apk` (for
 example, `org.mozilla.fennec_fdroid` for Fennec F-Droid). This installs a
 temporary test add-on; it is not the AMO release package.
 
-## Releasing and store submissions
+See the [maintainer release guide](docs/releasing.md).
 
-Releases are packaged automatically by GitHub Actions. The repository produces
-**unsigned** ZIP archives that are uploaded to the Chrome Web Store and Mozilla
-Add-ons by hand; signing for Firefox happens on Mozilla's side after AMO
-submission.
-
-### Manual release runs
-
-Once the [`Release`](.github/workflows/release.yml) workflow is on the default
-branch, a maintainer with write access can open **Actions → Release → Run
-workflow** to prepare both store ZIPs as a **draft GitHub Release**:
-
-- **Use workflow from**: choose `main` or another branch you want to build.
-- **tag**: leave blank to build the selected commit and infer `v<version>` from
-  `package.json`. The version must also match `manifest.json`. Enter an
-  existing tag (for example `v0.2.6`) to build that tag instead.
-- **prerelease**: optional, defaults to unchecked. When checked, the draft is
-  flagged as a prerelease for when it is eventually published.
-
-A manual run never publishes; it always prepares a draft. If **tag** is blank,
-the inferred tag is created on the tested commit when missing. The tag may be
-visible, but the release stays private until you publish the draft. The workflow
-fails rather than moving an existing tag or replacing release assets.
-
-After the run succeeds, download `zebra-stripes-release` from the workflow run's
-**Artifacts** section — extract that download and use the two inner
-`zebra-stripes-chrome-<version>.zip` and `zebra-stripes-firefox-<version>.zip`
-files, not the outer artifact ZIP — or download the assets attached to the draft
-Release. Either copy works for store upload; publishing the draft is not
-required. When you want the draft public, open it in GitHub and publish it (as a
-prerelease if the prerelease box was checked).
-
-Pushing a `v*` tag still runs the tests, builds the ZIPs, and creates a published
-GitHub Release with those same ZIPs attached. Whenever you supply a tag, it must
-match the version in the tagged `manifest.json` and `package.json` exactly.
+[chrome-badge]: https://img.shields.io/badge/Add%20to%20Chrome-1A73E8?style=for-the-badge&logo=googlechrome&logoColor=white
+[chrome-store]: https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc
+[firefox-badge]: https://img.shields.io/badge/Firefox%20Add--ons-Awaiting%20approval-B73514?style=for-the-badge&logo=firefoxbrowser&logoColor=white
+[firefox-store]: https://addons.mozilla.org/en-US/firefox/addon/zebra-stripes-ext/
