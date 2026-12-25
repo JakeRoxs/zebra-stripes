@@ -13,6 +13,8 @@ A Firefox build is also available for temporary testing and can be packaged
 for submission to [Mozilla Add-ons](https://addons.mozilla.org/).
 
 ## Features
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_shield)
+
 
 - Alternating row colors for table body rows, tinted from the page's own
   theme so striping stays subtle.
@@ -79,6 +81,9 @@ using its built-in sync service.
 Zebra Stripes is licensed under the [MIT License](LICENSE).
 
 ---
+
+
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_large)
 
 ## For maintainers
 
