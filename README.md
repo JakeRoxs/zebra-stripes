@@ -3,6 +3,8 @@
   Zebra Stripes
 </h1>
 
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_shield)
+
 Zebra Stripes is a small browser extension that makes tables easier to read by
 adding subtle, alternating row colors to tables inside a page's `<main>`
 element. The stripes are tinted from the site's own theme colors, so they blend
@@ -13,8 +15,6 @@ A Firefox build is also available for temporary testing and can be packaged
 for submission to [Mozilla Add-ons](https://addons.mozilla.org/).
 
 ## Features
-[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_shield)
-
 
 - Alternating row colors for table body rows, tinted from the page's own
   theme so striping stays subtle.
@@ -81,9 +81,6 @@ using its built-in sync service.
 Zebra Stripes is licensed under the [MIT License](LICENSE).
 
 ---
-
-
-[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_large)
 
 ## For maintainers
 
@@ -168,21 +165,3 @@ prerelease if the prerelease box was checked).
 Pushing a `v*` tag still runs the tests, builds the ZIPs, and creates a published
 GitHub Release with those same ZIPs attached. Whenever you supply a tag, it must
 match the version in the tagged `manifest.json` and `package.json` exactly.
-
-### Uploading to the stores
-
-- **Chrome Web Store**: upload `zebra-stripes-chrome-<version>.zip` through the
-  Chrome Developer Dashboard.
-- **Mozilla Add-ons (AMO)**: upload `zebra-stripes-firefox-<version>.zip`. Mozilla
-  signs the package after review; the ZIP produced by this repository is unsigned.
-
-Before submitting an update, commit a version higher than the version currently
-listed in the store. The `package.json` and `manifest.json` versions must remain
-synchronized; the packager and workflows reject any mismatch. `node scripts/bump-version.js patch`
-updates both files together.
-
-Official documentation:
-
-- [Publish in the Chrome Web Store](https://developer.chrome.com/docs/webstore/publish)
-- [Submitting an add-on](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/)
-- [Signing and distribution overview](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
