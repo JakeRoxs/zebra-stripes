@@ -200,7 +200,7 @@ function refreshSiteUiState(els) {
  */
 function projectFormConfig(els) {
   const config = currentConfig
-    ? JSON.parse(JSON.stringify(currentConfig))
+    ? structuredClone(currentConfig)
     : ZSConfig.normalizeConfig({});
 
   if (!els?.globalEnabled) {

@@ -74,33 +74,44 @@ const REQUIRED_TABLES = [
 
 // ── CLI args ──────────────────────────────────────────────────────────────────
 
+/** Each option maps to a small handler; keeps parseArgs complexity flat. */
+const CLI_OPTIONS = {
+  '--engine': (args, valueFor) => {
+    const v = valueFor();
+    if (v !== 'chrome' && v !== 'firefox') fail(`unknown engine: ${v}`);
+    args.engines = [v];
+  },
+  '--screenshots': (args) => { args.screenshots = true; },
+  '--screenshot-dir': (args, valueFor) => { args.screenshotDir = valueFor(); },
+  '--chrome': (args, valueFor) => { process.env.CHROME_PATH = valueFor(); },
+  '--firefox': (args, valueFor) => { process.env.FIREFOX_PATH = valueFor(); },
+  '--geckodriver': (args, valueFor) => { process.env.GECKODRIVER_PATH = valueFor(); },
+  '--geckodriver-port': (args, valueFor) => { process.env.GECKODRIVER_PORT = valueFor(); },
+  '--help': () => { printHelp(); process.exit(0); },
+  '-h': () => { printHelp(); process.exit(0); },
+};
+
 function parseArgs(argv) {
-  const envEngines = process.env.VISUAL_CHECK_ENGINES;
   const args = {
-    engines: envEngines ? envEngines.split(',').map(s => s.trim()).filter(Boolean) : ['chrome', 'firefox'],
+    engines: process.env.VISUAL_CHECK_ENGINES
+      ? process.env.VISUAL_CHECK_ENGINES.split(',').map(s => s.trim()).filter(Boolean)
+      : ['chrome', 'firefox'],
     screenshots: process.env.VISUAL_CHECK_SCREENSHOTS === '1',
     screenshotDir: null,
   };
   let i = 0;
-  const valueFor = (option) => {
-    const value = argv[++i];
-    if (!value || value.startsWith('--')) fail(`${option} requires a value`);
-    return value;
-  };
   for (; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--engine') {
-      const v = valueFor(a);
-      if (v !== 'chrome' && v !== 'firefox') fail(`unknown engine: ${v === undefined ? '(missing value)' : v}`);
-      args.engines = [v];
-    } else if (a === '--screenshots') args.screenshots = true;
-    else if (a === '--screenshot-dir') args.screenshotDir = valueFor(a);
-    else if (a === '--chrome') process.env.CHROME_PATH = valueFor(a);
-    else if (a === '--firefox') process.env.FIREFOX_PATH = valueFor(a);
-    else if (a === '--geckodriver') process.env.GECKODRIVER_PATH = valueFor(a);
-    else if (a === '--geckodriver-port') process.env.GECKODRIVER_PORT = valueFor(a);
-    else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
-    else fail(`unknown option: ${a}`);
+    const handler = Object.hasOwn(CLI_OPTIONS, a) ? CLI_OPTIONS[a] : null;
+    if (!handler) fail(`unknown option: ${a}`);
+    // Lazy value accessor: handlers that need a value call it; the option name
+    // is baked in so the error message stays accurate.
+    const valueFor = () => {
+      const value = argv[++i];
+      if (!value || value.startsWith('--')) fail(`${a} requires a value`);
+      return value;
+    };
+    handler(args, valueFor);
   }
   if (args.engines.length === 0) fail('select at least one engine');
   return args;
@@ -181,6 +192,31 @@ function findFreePort() {
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 function fixtureUrl() { return pathToFileURL(FIXTURE).href; }
 
+/**
+ * Bounded retry pollers for engine/driver startup. Implemented as bounded
+ * recursion so no `await` sits syntactically inside a loop; the attempt bound
+ * (max 200) caps stack depth and each await unwinds before the next frame is
+ * created. Semantics are identical to the original for-loops: `tries` total
+ * checks, `pollAfterDelay` delays before every check (Chrome's DevTools URL
+ * poll), `pollWithDelay` checks immediately and delays only between failures
+ * (all other startup and navigation polls).
+ */
+async function pollAfterDelay(check, tries, delayMs, attempt = 0) {
+  if (attempt >= tries) return false;
+  await sleep(delayMs);
+  const value = await check();
+  if (value) return value;
+  return pollAfterDelay(check, tries, delayMs, attempt + 1);
+}
+
+async function pollWithDelay(check, tries, delayMs, attempt = 0) {
+  if (attempt >= tries) return false;
+  const value = await check();
+  if (value) return value;
+  await sleep(delayMs);
+  return pollWithDelay(check, tries, delayMs, attempt + 1);
+}
+
 /** fetch with an abort timeout so a wedged driver cannot hang the run forever. */
 function fetchWithTimeout(url, opts = {}, timeoutMs = 15000) {
   const ctrl = new AbortController();
@@ -193,7 +229,9 @@ function fetchWithTimeout(url, opts = {}, timeoutMs = 15000) {
 // For geckodriver it is the script body (top-level `return` is valid);
 // for CDP it is wrapped in an IIFE expression.
 
-const PROBE_BODY = `
+// String.raw: the body is regex/source text; raw keeps `\s` and friends
+// literal so no double-escaping is needed.
+const PROBE_BODY = String.raw`
   const root = document.documentElement;
   const q = (sel) => document.querySelector(sel);
   const qa = (sel) => Array.from(document.querySelectorAll(sel));
@@ -284,7 +322,7 @@ const PROBE_BODY = `
     rows: Array.from(t6.querySelectorAll('tbody > tr')).map(r => {
       const td = r.querySelector('td');
       const s = td ? getComputedStyle(td) : null;
-      const cue = r.className.split(/\\s+/).find(c => c.startsWith('status-')) || null;
+      const cue = r.className.split(/\s+/).find(c => c.startsWith('status-')) || null;
       return {
         parity: r.dataset.zsParity || null,
         cue,
@@ -404,22 +442,22 @@ class ChromeDriver {
       if (m) wsUrl = m[1];
     });
 
-    for (let i = 0; i < 200 && !wsUrl; i++) {
-      await sleep(200);
+    // The stderr listener assigns wsUrl asynchronously; the poll reads it each
+    // iteration rather than relying on a loop-local variable.
+    const ready = await pollAfterDelay(async () => {
       if (this.proc.exitCode !== null) fail('Chrome exited before DevTools was ready');
-    }
-    if (!wsUrl) fail('Chrome did not print a DevTools listening URL');
+      return wsUrl;
+    }, 200, 200);
+    if (!ready) fail('Chrome did not print a DevTools listening URL');
 
     const host = wsUrl.replace(/^ws:\/\/([^/]+).*/, '$1');
-    let pageWs = null;
-    for (let i = 0; i < 60 && !pageWs; i++) {
+    const pageWs = await pollWithDelay(async () => {
       try {
         const list = await (await fetchWithTimeout(`http://${host}/json/list`)).json();
-        const page = list.find(t => t.type === 'page');
-        if (page) pageWs = page.webSocketDebuggerUrl;
+        return list.find(t => t.type === 'page')?.webSocketDebuggerUrl;
       } catch { /* retry */ }
-      await sleep(250);
-    }
+      return undefined;
+    }, 60, 250);
     if (!pageWs) fail('No page target found in Chrome DevTools');
 
     this.ws = new WebSocket(pageWs);
@@ -452,12 +490,11 @@ class ChromeDriver {
   async navigate(url) {
     await this.send('Page.enable');
     await this.send('Page.navigate', { url });
-    for (let i = 0; i < 200; i++) {
+    const loaded = await pollWithDelay(async () => {
       const r = await this.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true });
-      if (r.result.value === 'complete') return;
-      await sleep(150);
-    }
-    fail('Chrome page did not finish loading');
+      return r.result.value === 'complete';
+    }, 200, 150);
+    if (!loaded) fail('Chrome page did not finish loading');
   }
 
   async evaluate(expression) {
@@ -487,7 +524,7 @@ class ChromeDriver {
 
   async stop() {
     if (this.ws) { try { this.ws.close(); } catch { /* ignore */ } }
-    if (this.proc && this.proc.exitCode === null) this.proc.kill('SIGTERM');
+    if (this.proc?.exitCode === null) this.proc.kill('SIGTERM');
     if (this.profileDir) {
       try { fs.rmSync(this.profileDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
@@ -510,14 +547,14 @@ class FirefoxDriver {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.proc.stderr.on('data', d => process.stderr.write(`[gecko] ${d}`));
-    for (let i = 0; i < 120; i++) {
+    const ready = await pollWithDelay(async () => {
       try {
         const r = await fetchWithTimeout(`http://127.0.0.1:${this.port}/status`);
-        if (r.ok) return;
+        return r.ok;
       } catch { /* retry */ }
-      await sleep(250);
-    }
-    fail(`geckodriver did not become ready on port ${this.port}`);
+      return false;
+    }, 120, 250);
+    if (!ready) fail(`geckodriver did not become ready on port ${this.port}`);
   }
 
   async post(path, body) {
@@ -550,12 +587,11 @@ class FirefoxDriver {
 
   async navigate(url) {
     await this.post(`/session/${this.sessionId}/url`, { url });
-    for (let i = 0; i < 120; i++) {
+    const loaded = await pollWithDelay(async () => {
       const v = await this.evaluate('return document.readyState;');
-      if (v === 'complete') return;
-      await sleep(200);
-    }
-    fail('Firefox page did not finish loading');
+      return v === 'complete';
+    }, 120, 200);
+    if (!loaded) fail('Firefox page did not finish loading');
   }
 
   /**
@@ -609,7 +645,7 @@ class FirefoxDriver {
     if (this.sessionId) {
       try { await fetchWithTimeout(`http://127.0.0.1:${this.port}/session/${this.sessionId}`, { method: 'DELETE' }); } catch { /* ignore */ }
     }
-    if (this.proc && this.proc.exitCode === null) this.proc.kill('SIGTERM');
+    if (this.proc?.exitCode === null) this.proc.kill('SIGTERM');
   }
 }
 
@@ -824,7 +860,7 @@ function runChecks(result) {
  * because every per-table check early-returns on `!t.found`.
  */
 function assertFixtureIntegrity(baseline) {
-  const missing = REQUIRED_TABLES.filter(k => !baseline.tables[k] || !baseline.tables[k].found);
+  const missing = REQUIRED_TABLES.filter(k => !baseline.tables[k]?.found);
   if (missing.length > 0) {
     throw new VisualCheckError(`fixture integrity: missing required tables: ${missing.join(', ')}`);
   }
@@ -834,6 +870,221 @@ function assertFixtureIntegrity(baseline) {
 
 let activeDriver = null;
 
+/**
+ * Content-script smoke test: the interactive fixture simulates parity, so the
+ * real content.js is checked separately on runtime.html. Sequential retries;
+ * each attempt waits for the previous one to settle.
+ */
+async function waitForContentScript(driver, label) {
+  const striped = `(() => {
+    const error = document.documentElement.dataset.runtimeError;
+    if (error) throw new Error(error);
+    const row = document.getElementById('runtime-even');
+    return row?.dataset.zsParity === 'even' &&
+      getComputedStyle(row).backgroundImage.includes('gradient');
+  })()`;
+  const ready = await pollAfterDelay(() => driver.evaluate(striped), 30, 100);
+  if (!ready) fail(`${label}: content.js did not stripe the second visible row`);
+  process.stdout.write('  content script smoke test passed\n');
+}
+
+/** Applies a fixture toggle (theme select or disabled checkbox) and waits. */
+async function applyFixtureToggle(driver, script, settleMs = 300) {
+  await driver.evaluate(script);
+  await sleep(settleMs);
+}
+
+/**
+ * Drives the fixture through every state the harness asserts on and returns
+ * all snapshots. Order matters: markers are cleared between states so later
+ * probes do not report stale data.
+ */
+async function collectStates(driver, engine, args) {
+  const snapDir = args.screenshotDir || DIST;
+  const snapStamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const snap = async (name) => {
+    if (!args.screenshots) return;
+    fs.mkdirSync(snapDir, { recursive: true });
+    const file = path.join(snapDir, `${engine}-${name}-${snapStamp}.png`);
+    await driver.screenshot(file);
+    process.stdout.write(`  screenshot: ${file}\n`);
+  };
+
+  // 1. Baseline: light theme, no hover/focus markers.
+  const baseline = await driver.evaluate(probeFor(engine));
+  assertFixtureIntegrity(baseline);
+  await snap('light');
+
+  // 2. Focus-within: mark + focus a child link in the focus example table.
+  await driver.evaluate(`
+    (() => {
+      const t = Array.from(document.querySelectorAll('main table, [role="main"] table'))
+        .find(t => { const c = t.querySelector('caption'); return c && c.textContent.includes('Deployments with per-row actions'); });
+      if (!t) return;
+      const row = t.querySelector('tbody > tr');
+      if (!row) return;
+      row.dataset.vcFocus = '1';
+      const link = row.querySelector('a');
+      if (link) link.focus();
+    })()
+  `);
+  await sleep(150);
+  const focusState = await driver.evaluate(probeFor(engine));
+  // Clear the marker so later state probes do not report a stale focus row
+  // (it would otherwise leak into screenshots and the hover/dark states).
+  await driver.evaluate(`document.querySelectorAll('[data-vc-focus="1"]').forEach(el => el.removeAttribute('data-vc-focus'))`);
+  await sleep(50);
+
+  // 3. Hover: mark an even row and dispatch a real mouse move.
+  const hoverRectJson = await driver.evaluate(`
+    (() => {
+      const t = Array.from(document.querySelectorAll('main table, [role="main"] table'))
+        .find(t => { const c = t.querySelector('caption'); return c && c.textContent.includes('Deployments by region'); });
+      if (!t) return null;
+      const row = t.querySelector('tbody > tr[data-zs-parity="even"]');
+      if (!row) return null;
+      row.scrollIntoView({ block: 'center' });
+      row.dataset.vcHover = '1';
+      const rect = row.getBoundingClientRect();
+      return JSON.stringify({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+    })()
+  `);
+  let hoverState = baseline;
+  let hoverTriggered = false;
+  if (hoverRectJson) {
+    const rect = JSON.parse(hoverRectJson);
+    await driver.setHover(rect);
+    hoverState = await driver.evaluate(probeFor(engine));
+    // Compare the marked row's bgImage against a baseline even row's bgImage.
+    const marked = hoverState.hover;
+    const baseEven = baseline.tables.ordinary.rows.find(r2 => r2.parity === 'even');
+    hoverTriggered = !!(marked && baseEven && marked.bgImage !== baseEven.bgImage);
+    await driver.clearHover();
+    // Clear the marker so later state probes do not report a stale hover row.
+    await driver.evaluate(`document.querySelectorAll('[data-vc-hover="1"]').forEach(el => el.removeAttribute('data-vc-hover'))`);
+  }
+
+  // 4. Dark theme.
+  await applyFixtureToggle(driver, `
+    (() => { const s = document.querySelector('#theme'); s.value = 'dark'; s.dispatchEvent(new Event('change', { bubbles: true })); })()
+  `);
+  const darkState = await driver.evaluate(probeFor(engine));
+  await snap('dark');
+
+  // 5. Theme restoration: back to light.
+  await applyFixtureToggle(driver, `
+    (() => { const s = document.querySelector('#theme'); s.value = 'light'; s.dispatchEvent(new Event('change', { bubbles: true })); })()
+  `);
+  const restoredState = await driver.evaluate(probeFor(engine));
+
+  // 6. Disabled gate.
+  await applyFixtureToggle(driver, `
+    (() => { const c = document.querySelector('#disabled'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()
+  `);
+  const disabledState = await driver.evaluate(probeFor(engine));
+  await snap('disabled');
+
+  // 7. Standard-style restoration: re-enable.
+  await applyFixtureToggle(driver, `
+    (() => { const c = document.querySelector('#disabled'); c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); })()
+  `);
+  const reEnabledState = await driver.evaluate(probeFor(engine));
+  await snap('re-enabled');
+
+  return {
+    baseline, focusState, hoverState, hoverTriggered, hoverRectJson,
+    darkState, restoredState, disabledState, reEnabledState,
+  };
+}
+
+/** Counts tinted rows in the ordinary table (0 when the table is missing). */
+function countTinted(state) {
+  return state.tables.ordinary?.rows?.filter(r2 => r2.bgImage && r2.bgImage !== 'none').length ?? 0;
+}
+
+/**
+ * Runs every assertion against every captured state and prints the summary.
+ * Pure: no driver interaction, so it can be unit-tested independently.
+ */
+function reportResults(engine, states) {
+  const {
+    baseline, focusState, hoverState, hoverTriggered, hoverRectJson,
+    darkState, restoredState, disabledState, reEnabledState,
+  } = states;
+
+  const allStates = [
+    ['baseline (light)', baseline], ['focus-within', focusState], ['hover', hoverState],
+    ['dark theme', darkState], ['theme restored', restoredState],
+    ['disabled gate', disabledState], ['re-enabled', reEnabledState],
+  ];
+  let pass = 0, failCount = 0;
+  const failures = [];
+  for (const [stateName, state] of allStates) {
+    const result = runChecks(state);
+    pass += result.pass;
+    failCount += result.failCount;
+    for (const f of result.failures) failures.push(`  [${stateName}] ${f.name}: ${f.msg}`);
+  }
+
+  // Confirm the fixture controls actually reached the expected states; the
+  // disabled-only check would otherwise pass vacuously if the toggle broke.
+  if (!disabledState.disabled) {
+    failures.push('  [disabled gate] fixture toggle did not activate the disabled state');
+    failCount++;
+  } else {
+    pass++;
+  }
+  if (reEnabledState.disabled) {
+    failures.push('  [re-enabled] fixture toggle did not restore the enabled state');
+    failCount++;
+  } else {
+    pass++;
+  }
+
+  // Theme restoration: tint polarity must not change with theme.
+  if (darkState.tables.customDark?.tint !== baseline.tables.customDark?.tint) {
+    failures.push(`  [theme restoration] custom-surface-dark tint changed: ${baseline.tables.customDark?.tint} -> ${darkState.tables.customDark?.tint}`);
+    failCount++;
+  } else {
+    pass++;
+  }
+  if (darkState.tables.customLight?.tint !== baseline.tables.customLight?.tint) {
+    failures.push(`  [theme restoration] custom-surface-light tint changed: ${baseline.tables.customLight?.tint} -> ${darkState.tables.customLight?.tint}`);
+    failCount++;
+  } else {
+    pass++;
+  }
+
+  // Standard-style restoration: re-enabled tint count must match baseline.
+  if (countTinted(reEnabledState) !== countTinted(baseline)) {
+    failures.push(`  [standard-style restoration] tinted row count changed after disable/re-enable: ${countTinted(baseline)} -> ${countTinted(reEnabledState)}`);
+    failCount++;
+  } else {
+    pass++;
+  }
+
+  // Hover: Chrome must trigger; Firefox records the limitation if not.
+  if (hoverRectJson && !hoverTriggered) {
+    if (engine === 'chrome') {
+      failures.push('  [hover] pointer hover did not trigger in headless Chrome (unexpected)');
+      failCount++;
+    } else {
+      process.stdout.write('  NOTE: pointer hover did not trigger in headless Firefox; the deterministic :focus-within check is used instead (documented limitation).\n');
+    }
+  } else if (hoverTriggered) {
+    // Assert the hovered row gained a gradient tint.
+    const marked = hoverState.hover;
+    if (!marked.bgImage || marked.bgImage === 'none') {
+      failures.push('  [hover] hovered row has no gradient tint');
+      failCount++;
+    }
+  }
+
+  process.stdout.write(`  checks: ${pass} pass, ${failCount} fail\n`);
+  if (failures.length > 0) process.stdout.write(`  failures:\n${failures.join('\n')}\n`);
+  return { pass, failCount, failures };
+}
+
 async function runEngine(engine, args) {
   const label = engine === 'chrome' ? 'Chrome' : 'Firefox';
   process.stdout.write(`\n=== ${label} ===\n`);
@@ -841,7 +1092,9 @@ async function runEngine(engine, args) {
   let port = null;
   if (engine === 'firefox') {
     port = process.env.GECKODRIVER_PORT ? Number(process.env.GECKODRIVER_PORT) : await findFreePort();
-    if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`invalid geckodriver port: ${process.env.GECKODRIVER_PORT}`);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      fail(`invalid geckodriver port: ${process.env.GECKODRIVER_PORT}`);
+    }
   }
 
   const driver = engine === 'chrome'
@@ -855,192 +1108,10 @@ async function runEngine(engine, args) {
     // The interactive fixture simulates parity. Check the actual content
     // script separately so its browser API calls cannot regress unnoticed.
     await driver.navigate(new URL('runtime.html', fixtureUrl()).href);
-    const striped = `(() => {
-      const error = document.documentElement.dataset.runtimeError;
-      if (error) throw new Error(error);
-      const row = document.getElementById('runtime-even');
-      return row?.dataset.zsParity === 'even' &&
-        getComputedStyle(row).backgroundImage.includes('gradient');
-    })()`;
-    let ready = false;
-    for (let attempt = 0; attempt < 30 && !ready; attempt++) {
-      await sleep(100);
-      ready = await driver.evaluate(striped);
-    }
-    if (!ready) fail(`${label}: content.js did not stripe the second visible row`);
-    process.stdout.write('  content script smoke test passed\n');
+    await waitForContentScript(driver, label);
     await driver.navigate(fixtureUrl());
-
-    // Screenshot helper (opt-in). Captures the page in its current state.
-    const snapDir = args.screenshotDir || DIST;
-    const snapStamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const snap = async (name) => {
-      if (!args.screenshots) return;
-      fs.mkdirSync(snapDir, { recursive: true });
-      const file = path.join(snapDir, `${engine}-${name}-${snapStamp}.png`);
-      await driver.screenshot(file);
-      process.stdout.write(`  screenshot: ${file}\n`);
-    };
-
-    // 1. Baseline: light theme, no hover/focus markers.
-    const baseline = await driver.evaluate(probeFor(engine));
-    assertFixtureIntegrity(baseline);
-    await snap('light');
-
-    // 2. Focus-within: mark + focus a child link in the focus example table.
-    await driver.evaluate(`
-      (() => {
-        const t = Array.from(document.querySelectorAll('main table, [role="main"] table'))
-          .find(t => { const c = t.querySelector('caption'); return c && c.textContent.includes('Deployments with per-row actions'); });
-        if (!t) return;
-        const row = t.querySelector('tbody > tr');
-        if (!row) return;
-        row.dataset.vcFocus = '1';
-        const link = row.querySelector('a');
-        if (link) link.focus();
-      })()
-    `);
-    await sleep(150);
-    const focusState = await driver.evaluate(probeFor(engine));
-    // Clear the marker so later state probes do not report a stale focus row
-    // (it would otherwise leak into screenshots and the hover/dark states).
-    await driver.evaluate(`document.querySelectorAll('[data-vc-focus="1"]').forEach(el => el.removeAttribute('data-vc-focus'))`);
-    await sleep(50);
-
-    // 3. Hover: mark an even row and dispatch a real mouse move.
-    const hoverRectJson = await driver.evaluate(`
-      (() => {
-        const t = Array.from(document.querySelectorAll('main table, [role="main"] table'))
-          .find(t => { const c = t.querySelector('caption'); return c && c.textContent.includes('Deployments by region'); });
-        if (!t) return null;
-        const row = t.querySelector('tbody > tr[data-zs-parity="even"]');
-        if (!row) return null;
-        row.scrollIntoView({ block: 'center' });
-        row.dataset.vcHover = '1';
-        const rect = row.getBoundingClientRect();
-        return JSON.stringify({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-      })()
-    `);
-    let hoverState = baseline;
-    let hoverTriggered = false;
-    if (hoverRectJson) {
-      const rect = JSON.parse(hoverRectJson);
-      await driver.setHover(rect);
-      hoverState = await driver.evaluate(probeFor(engine));
-      // Compare the marked row's bgImage against a baseline even row's bgImage.
-      const marked = hoverState.hover;
-      const baseEven = baseline.tables.ordinary.rows.find(r2 => r2.parity === 'even');
-      hoverTriggered = !!(marked && baseEven && marked.bgImage !== baseEven.bgImage);
-      await driver.clearHover();
-      // Clear the marker so later state probes do not report a stale hover row.
-      await driver.evaluate(`document.querySelectorAll('[data-vc-hover="1"]').forEach(el => el.removeAttribute('data-vc-hover'))`);
-    }
-
-    // 4. Dark theme.
-    await driver.evaluate(`
-      (() => { const s = document.querySelector('#theme'); s.value = 'dark'; s.dispatchEvent(new Event('change', { bubbles: true })); })()
-    `);
-    await sleep(300);
-    const darkState = await driver.evaluate(probeFor(engine));
-    await snap('dark');
-
-    // 5. Theme restoration: back to light.
-    await driver.evaluate(`
-      (() => { const s = document.querySelector('#theme'); s.value = 'light'; s.dispatchEvent(new Event('change', { bubbles: true })); })()
-    `);
-    await sleep(300);
-    const restoredState = await driver.evaluate(probeFor(engine));
-
-    // 6. Disabled gate.
-    await driver.evaluate(`
-      (() => { const c = document.querySelector('#disabled'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()
-    `);
-    await sleep(300);
-    const disabledState = await driver.evaluate(probeFor(engine));
-    await snap('disabled');
-
-    // 7. Standard-style restoration: re-enable.
-    await driver.evaluate(`
-      (() => { const c = document.querySelector('#disabled'); c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); })()
-    `);
-    await sleep(300);
-    const reEnabledState = await driver.evaluate(probeFor(engine));
-    await snap('re-enabled');
-
-    // Assertions.
-    const allStates = [
-      ['baseline (light)', baseline], ['focus-within', focusState], ['hover', hoverState],
-      ['dark theme', darkState], ['theme restored', restoredState],
-      ['disabled gate', disabledState], ['re-enabled', reEnabledState],
-    ];
-    let totalPass = 0, totalFail = 0;
-    const extraFailures = [];
-    for (const [stateName, state] of allStates) {
-      const { pass, failCount, failures } = runChecks(state);
-      totalPass += pass;
-      totalFail += failCount;
-      for (const f of failures) extraFailures.push(`  [${stateName}] ${f.name}: ${f.msg}`);
-    }
-
-    // Confirm the fixture controls actually reached the expected states; the
-    // disabled-only check would otherwise pass vacuously if the toggle broke.
-    if (!disabledState.disabled) {
-      extraFailures.push('  [disabled gate] fixture toggle did not activate the disabled state');
-      totalFail++;
-    } else {
-      totalPass++;
-    }
-    if (reEnabledState.disabled) {
-      extraFailures.push('  [re-enabled] fixture toggle did not restore the enabled state');
-      totalFail++;
-    } else {
-      totalPass++;
-    }
-
-    // Theme restoration: tint polarity must not change with theme.
-    if (darkState.tables.customDark?.tint !== baseline.tables.customDark?.tint) {
-      extraFailures.push(`  [theme restoration] custom-surface-dark tint changed: ${baseline.tables.customDark?.tint} -> ${darkState.tables.customDark?.tint}`);
-      totalFail++;
-    } else {
-      totalPass++;
-    }
-    if (darkState.tables.customLight?.tint !== baseline.tables.customLight?.tint) {
-      extraFailures.push(`  [theme restoration] custom-surface-light tint changed: ${baseline.tables.customLight?.tint} -> ${darkState.tables.customLight?.tint}`);
-      totalFail++;
-    } else {
-      totalPass++;
-    }
-
-    // Standard-style restoration: re-enabled tint count must match baseline.
-    const countTinted = (s) => s.tables.ordinary?.rows?.filter(r2 => r2.bgImage && r2.bgImage !== 'none').length ?? 0;
-    if (countTinted(reEnabledState) !== countTinted(baseline)) {
-      extraFailures.push(`  [standard-style restoration] tinted row count changed after disable/re-enable: ${countTinted(baseline)} -> ${countTinted(reEnabledState)}`);
-      totalFail++;
-    } else {
-      totalPass++;
-    }
-
-    // Hover: Chrome must trigger; Firefox records the limitation if not.
-    if (hoverRectJson && !hoverTriggered) {
-      if (engine === 'chrome') {
-        extraFailures.push('  [hover] pointer hover did not trigger in headless Chrome (unexpected)');
-        totalFail++;
-      } else {
-        process.stdout.write('  NOTE: pointer hover did not trigger in headless Firefox; the deterministic :focus-within check is used instead (documented limitation).\n');
-      }
-    } else if (hoverTriggered) {
-      // Assert the hovered row gained a gradient tint.
-      const marked = hoverState.hover;
-      if (!marked.bgImage || marked.bgImage === 'none') {
-        extraFailures.push('  [hover] hovered row has no gradient tint');
-        totalFail++;
-      }
-    }
-
-    process.stdout.write(`  checks: ${totalPass} pass, ${totalFail} fail\n`);
-    if (extraFailures.length > 0) process.stdout.write(`  failures:\n${extraFailures.join('\n')}\n`);
-
-    return { pass: totalPass, failCount: totalFail, failures: extraFailures };
+    const states = await collectStates(driver, engine, args);
+    return reportResults(engine, states);
   } finally {
     await driver.stop();
     activeDriver = null;
@@ -1050,6 +1121,18 @@ async function runEngine(engine, args) {
 // ── Main ───────────────────────────────────────────────────────────────────────
 
 let chromePath, firefoxPath, geckoPath;
+
+/**
+ * Runs engines strictly one at a time, in order. Recursive rather than a loop
+ * so no `await` sits inside a loop; each engine still fully starts, runs, and
+ * stops its own browser/driver process before the next one begins.
+ */
+async function runEngines(engines, args, index = 0) {
+  if (index >= engines.length) return false;
+  const { failCount } = await runEngine(engines[index], args);
+  const rest = await runEngines(engines, args, index + 1);
+  return failCount > 0 || rest;
+}
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
@@ -1065,11 +1148,7 @@ async function main() {
   process.stdout.write(`visual-checks: ${versions()}\n`);
   process.stdout.write(`fixture: ${FIXTURE}\n`);
 
-  let anyFail = false;
-  for (const engine of args.engines) {
-    const { failCount } = await runEngine(engine, args);
-    if (failCount > 0) anyFail = true;
-  }
+  const anyFail = await runEngines(args.engines, args);
 
   process.stdout.write(`\n${anyFail ? 'FAILURES detected' : 'All checks passed'}\n`);
   process.exit(anyFail ? 1 : 0);
@@ -1092,7 +1171,7 @@ function versions() {
 // The OS reaps it on process exit; the full async stop() cannot run in a signal
 // handler.
 process.on('SIGINT', () => {
-  if (activeDriver && activeDriver.proc && activeDriver.proc.exitCode === null) {
+  if (activeDriver?.proc?.exitCode === null) {
     try { activeDriver.proc.kill('SIGTERM'); } catch { /* ignore */ }
   }
   process.exit(130);
