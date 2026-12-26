@@ -481,6 +481,28 @@ test('bump-and-build rejects a bump kind the bumper does not accept', () => {
   }
 });
 
+test('failures ignore injected collaborators and always use the shared error contract', () => {
+  // `fail` is a module-level helper, so every failure path throws the same
+  // DevWorkflowError contract regardless of what was injected. A regression
+  // here would let one path report a different stream or exit code.
+  const f = makeFixture();
+  try {
+    for (const overrides of [
+      { stdout: { write() {} } },
+      { stderr: { write() {} }, stdout: { write() {} } },
+      { stdout: () => { throw new Error('unused'); } },
+    ]) {
+      const { wf } = workflow(f.root, overrides);
+      assertFails(() => wf.run(['nonsense']), USAGE, 1, 'stderr');
+    }
+    // Same contract for a path that reads injected files.
+    const { wf } = workflow(f.root);
+    assertFails(() => wf.run(['verify', 'extra']), USAGE, 1, 'stderr');
+  } finally {
+    f.cleanup();
+  }
+});
+
 test('runDevWorkflow is a thin wrapper over createDevWorkflow', () => {
   const f = makeFixture({ firefox: null });
   try {

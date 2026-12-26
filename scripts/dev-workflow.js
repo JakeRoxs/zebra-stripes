@@ -36,6 +36,18 @@ class DevWorkflowError extends Error {
   }
 }
 
+/**
+ * Abort the run with a user-facing message. Shared by every failure path so
+ * the message, stream, and exit code stay identical regardless of the
+ * collaborators the workflow was built with.
+ *
+ * @param {string} message
+ * @returns {never}
+ */
+function fail(message) {
+  throw new DevWorkflowError(message);
+}
+
 /** Collaborators the workflow depends on; each can be overridden in tests. */
 const DEFAULT_DEPS = {
   root: DEFAULT_ROOT,
@@ -55,11 +67,6 @@ function createDevWorkflow(overrides = {}) {
   const deps = { ...DEFAULT_DEPS, ...overrides };
   const { root, spawn, bumpVersion: bump, execPath, stdout } = deps;
   const writeOut = (text) => stdout.write(text);
-
-  /** Abort the run with a user-facing message. */
-  function fail(message) {
-    throw new DevWorkflowError(message);
-  }
 
   function readVersion(file) {
     try {
