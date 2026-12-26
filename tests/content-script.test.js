@@ -462,6 +462,49 @@ test('site override with enabled:true applies over the default preset', async ()
   assert.equal(env.root.style.props.get('--zs-hover-even-mix'), '38%');
 });
 
+test('a parent override with enabled:false disables a subdomain (todo 012)', async () => {
+  const env = await loadContentScript(
+    { sites: { 'github.com': { enabled: false, evenMix: 25 } } },
+    { hostname: 'sub.github.com' },
+  );
+  // The parent's enabled:false must win over the global gate; the child host
+  // inherits the disabled state rather than falling back to the default.
+  assert.equal(env.root.dataset.zsDisabled, 'true');
+  assert.equal(env.root.style.props.get('--zs-even-mix'), '0%');
+});
+
+test('an exact host override beats a parent override (todo 012)', async () => {
+  const env = await loadContentScript(
+    {
+      sites: {
+        'github.com': { enabled: false, evenMix: 5 },
+        'sub.github.com': { enabled: true, evenMix: 25 },
+      },
+    },
+    { hostname: 'sub.github.com' },
+  );
+  assert.equal(env.root.dataset.zsDisabled, undefined);
+  assert.equal(env.root.style.props.get('--zs-even-mix'), '25%');
+});
+
+test('resolveSiteOverrideForHost delegates to the shared resolver (todo 012)', () => {
+  makeEnv(undefined);
+  delete require.cache[require.resolve(CONTENT_PATH)];
+  const content = require(CONTENT_PATH);
+  const cfg = require(CONFIG_PATH);
+
+  const config = cfg.normalizeConfig({
+    sites: { 'github.com': { enabled: false, evenMix: 20 } },
+  });
+
+  // The content script's wrapper must return exactly what the shared resolver
+  // reports, so the popup and the runtime can never disagree.
+  const shared = cfg.resolveSiteOverride(config, 'sub.github.com');
+  assert.deepEqual(content.resolveSiteOverrideForHost(config, 'sub.github.com'), shared.override);
+  assert.equal(content.resolveSiteOverrideForHost(config, 'sub.github.com').enabled, false);
+  assert.equal(content.resolveSiteOverrideForHost(config, 'nowhere.example'), null);
+});
+
 // ---------------------------------------------------------------------------
 // Storage-change sync
 // ---------------------------------------------------------------------------

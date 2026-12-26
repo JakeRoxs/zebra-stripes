@@ -28,6 +28,13 @@
  *    translucent row tint — the cue wins over the stripe, which is the
  *    intended trade (todo 005).
  *
+ * 5. Keyboard focus mirrors hover. `:focus-within` is an alternate trigger
+ *    for the same row-level tint and outline as `:hover` (todo 013). The
+ *    overlap is intentional: the pseudo-classes attach to the same parity
+ *    row, never to focused child links/buttons, which keep their native
+ *    focus indicators. Both the fallback and the color-mix path must carry
+ *    the focus trigger for both parities.
+ *
  * These tests parse the shipped stylesheet as text — no DOM, no third-party
  * parser, no new dependencies — and fail if any invariant is broken.
  */
@@ -82,6 +89,18 @@ function ruleSelectors(css) {
 /** Every selector that paints a table body row or one of its cells. */
 function rowSelectors(css) {
   return ruleSelectors(css).filter((sel) => /\btbody\b[^{]*\btr\b/.test(sel));
+}
+
+/** Every rule selector carrying the keyboard-focus trigger (todo 013). */
+function focusRules(css) {
+  return ruleSelectors(css).filter((sel) => sel.includes(':focus-within'));
+}
+
+/** Declaration body of a rule, from its selector text to the first closing brace. */
+function ruleBody(css, sel) {
+  const start = css.indexOf(sel);
+  assert.ok(start !== -1, `rule not found in stylesheet: ${sel}`);
+  return css.slice(start, css.indexOf('}', start));
 }
 
 function readCss() {
@@ -184,11 +203,17 @@ test('the base even-row stripe excludes runtime-marked native tbodies', () => {
     );
   }
 
-  const hoverRules = ruleSelectors(css).filter((sel) => sel.includes(':hover'));
+  const hoverRules = ruleSelectors(css).filter(
+    (sel) => sel.includes(':hover') || sel.includes(':focus-within'),
+  );
+  assert.ok(
+    hoverRules.some((sel) => sel.includes(':focus-within')),
+    'focus-within rules must exist (todo 013)',
+  );
   for (const sel of hoverRules) {
     assert.ok(
       !sel.includes('data-zs-native-stripes'),
-      `hover/outline rules must stay active for native-marked tbodies: ${sel}`,
+      `hover/focus rules must stay active for native-marked tbodies: ${sel}`,
     );
   }
 });
@@ -349,5 +374,132 @@ test('disabled-site gating is intact', () => {
       sel.includes(':not([data-zs-disabled="true"])'),
       `row rule missing disabled-site gate: ${sel}`,
     );
+  }
+});
+
+test('focus-within mirrors the hover tint and outline for both parities in both CSS paths (todo 013)', () => {
+  // Keyboard focus must produce the exact same row cue as mouse hover:
+  // identical tint variables and outline variables, per parity, in the
+  // fallback path and the color-mix path. A divergent focus rule would
+  // give keyboard users a weaker or differently-colored cue.
+  const css = readCss();
+  const supportsStart = css.indexOf('@supports');
+  const fallbackSection = css.slice(0, supportsStart);
+  const adaptiveSection = css.slice(supportsStart);
+
+  const expectations = {
+    fallback: {
+      odd: ['var(--zs-hover-alpha)', 'var(--zs-outline-alpha-odd)'],
+      even: ['var(--zs-hover-even-alpha)', 'var(--zs-outline-alpha-even)'],
+    },
+    adaptive: {
+      odd: ['var(--zs-hover-mix)', 'var(--zs-outline-mix-odd)'],
+      even: ['var(--zs-hover-even-mix)', 'var(--zs-outline-mix-even)'],
+    },
+  };
+
+  for (const [pathName, section] of [
+    ['fallback', fallbackSection],
+    ['adaptive', adaptiveSection],
+  ]) {
+    for (const parity of ['odd', 'even']) {
+      const rules = ruleSelectors(section).filter(
+        (sel) =>
+          sel.includes(`data-zs-parity="${parity}"`) && sel.includes(':focus-within'),
+      );
+      assert.equal(
+        rules.length,
+        1,
+        `expected exactly one ${pathName} focus-within rule for parity="${parity}"`,
+      );
+      const body = ruleBody(css, rules[0]);
+      for (const fragment of expectations[pathName][parity]) {
+        assert.ok(
+          body.includes(fragment),
+          `${pathName} focus rule for parity="${parity}" must use ${fragment}: ${rules[0]}`,
+        );
+      }
+    }
+  }
+});
+
+test('every focus-within rule is landmark-scoped, grid-excluded, and disabled-gated', () => {
+  // The focus trigger must inherit every structural contract the hover
+  // rules carry; a focus-only rewrite that drops a fragment would break
+  // one contract for keyboard users only.
+  const css = readCss();
+  const rules = focusRules(css);
+  assert.ok(rules.length > 0, 'focus-within rules must exist (todo 013)');
+  for (const sel of rules) {
+    assert.ok(
+      sel.includes('main table:not([role="grid"])'),
+      `focus rule must cover the native main landmark: ${sel}`,
+    );
+    assert.ok(
+      sel.includes('[role="main"] table:not([role="grid"])'),
+      `focus rule must cover the accessible role=main landmark: ${sel}`,
+    );
+    assert.ok(
+      sel.includes(GRID_EXCLUSION),
+      `focus rule must exclude interactive grids: ${sel}`,
+    );
+    assert.ok(
+      sel.includes(':not([data-zs-disabled="true"])'),
+      `focus rule must carry the disabled-site gate: ${sel}`,
+    );
+  }
+});
+
+test('focus styling stays on the row — child controls keep native focus indicators', () => {
+  // The row cue must be painted on the <tr> itself. Focused child
+  // links/buttons must keep their own native focus rings; the extension
+  // must not reset or replace them, and no bare :focus (without
+  // -within) may appear.
+  const css = readCss();
+  for (const sel of ruleSelectors(css)) {
+    assert.ok(
+      !/:focus(?!-within)/.test(sel),
+      `focus styling must not target bare :focus on descendants: ${sel}`,
+    );
+  }
+  for (const sel of focusRules(css)) {
+    assert.ok(
+      /tr\[data-zs-parity="(odd|even)"\]:focus-within/.test(sel),
+      `focus-within must attach directly to the parity row, not a descendant: ${sel}`,
+    );
+    for (const branch of sel.split(',').map((part) => part.trim())) {
+      if (!branch.includes(':focus-within')) continue;
+      assert.match(
+        branch,
+        /tr\[data-zs-parity="(odd|even)"\]:focus-within$/,
+        `focus-within selector must end at the row and must not target child controls: ${branch}`,
+      );
+    }
+  }
+  assert.ok(
+    !/outline\s*:\s*(none|0)\b/.test(css),
+    'no rule may reset the outline (e.g. outline: none) on focused elements',
+  );
+});
+
+test('hover and focus-within intentionally overlap on the same parity row', () => {
+  // A row that is both hovered and contains the focused element must
+  // receive the cue once — the two pseudo-classes must be merged into a
+  // single selector list on the same <tr>, not split across separate
+  // rules that could fight over specificity.
+  const css = readCss();
+  const supportsStart = css.indexOf('@supports');
+  for (const section of [css.slice(0, supportsStart), css.slice(supportsStart)]) {
+    for (const parity of ['odd', 'even']) {
+      const merged = ruleSelectors(section).filter(
+        (sel) =>
+          sel.includes(`tr[data-zs-parity="${parity}"]:hover`) &&
+          sel.includes(`tr[data-zs-parity="${parity}"]:focus-within`),
+      );
+      assert.ok(
+        merged.length >= 1,
+        `parity="${parity}" must merge :hover and :focus-within on the same row rule`,
+      );
+    }
   }
 });

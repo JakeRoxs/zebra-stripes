@@ -40,6 +40,7 @@ test('exports the full ZSConfig namespace', () => {
     'normalizePreset',
     'normalizeSiteOverride',
     'normalizeConfig',
+    'resolveSiteOverride',
   ]) {
     assert.ok(key in cfg, `ZSConfig must export ${key}`);
   }
@@ -47,6 +48,7 @@ test('exports the full ZSConfig namespace', () => {
   assert.equal(typeof cfg.normalizePreset, 'function');
   assert.equal(typeof cfg.normalizeSiteOverride, 'function');
   assert.equal(typeof cfg.normalizeConfig, 'function');
+  assert.equal(typeof cfg.resolveSiteOverride, 'function');
 });
 
 test('STORAGE_KEY is the stable chrome.storage.sync key', () => {
@@ -249,6 +251,84 @@ test('normalizeConfig output is fully serializable (no functions or cycles)', ()
   const out = cfg.normalizeConfig({ sites: { 'x.example': {} } });
   const round = JSON.parse(JSON.stringify(out));
   assert.deepEqual(round, out);
+});
+
+// ---------------------------------------------------------------------------
+// resolveSiteOverride (todo 012)
+//
+// The single source of truth for which domain's override applies to a host.
+// Both the content script and the popup resolve through this, so they can
+// never disagree about the effective preset.
+// ---------------------------------------------------------------------------
+
+test('resolveSiteOverride returns null when no candidate has an override', () => {
+  const config = cfg.normalizeConfig({ sites: { 'other.com': { evenMix: 10 } } });
+  assert.equal(cfg.resolveSiteOverride(config, 'github.com'), null);
+  assert.equal(cfg.resolveSiteOverride(config, ''), null);
+  assert.equal(cfg.resolveSiteOverride(undefined, 'github.com'), null);
+});
+
+test('resolveSiteOverride prefers the exact host over any parent suffix', () => {
+  const config = cfg.normalizeConfig({
+    sites: {
+      'github.com': { evenMix: 10 },
+      'sub.github.com': { evenMix: 25 },
+    },
+  });
+  const out = cfg.resolveSiteOverride(config, 'sub.github.com');
+  assert.equal(out.host, 'sub.github.com');
+  assert.equal(out.exact, true);
+  assert.equal(out.override.evenMix, 25);
+});
+
+test('resolveSiteOverride falls back to the nearest parent suffix', () => {
+  const config = cfg.normalizeConfig({ sites: { 'github.com': { evenMix: 25 } } });
+  const out = cfg.resolveSiteOverride(config, 'sub.github.com');
+  assert.equal(out.host, 'github.com');
+  assert.equal(out.exact, false);
+  assert.equal(out.override.evenMix, 25);
+});
+
+test('resolveSiteOverride walks multiple suffix levels, nearest first', () => {
+  const config = cfg.normalizeConfig({
+    sites: { 'c.d': { evenMix: 1 }, 'b.c.d': { evenMix: 2 } },
+  });
+  const out = cfg.resolveSiteOverride(config, 'a.b.c.d');
+  assert.equal(out.host, 'b.c.d');
+  assert.equal(out.exact, false);
+  assert.equal(out.override.evenMix, 2);
+});
+
+test('resolveSiteOverride applies a parent override with enabled:false', () => {
+  const config = cfg.normalizeConfig({
+    sites: { 'github.com': { enabled: false, evenMix: 25 } },
+  });
+  const out = cfg.resolveSiteOverride(config, 'sub.github.com');
+  assert.equal(out.host, 'github.com');
+  assert.equal(out.exact, false);
+  assert.equal(out.override.enabled, false);
+});
+
+test('resolveSiteOverride folds host case like normalizeConfig does', () => {
+  const config = cfg.normalizeConfig({ sites: { 'GITHUB.COM': { evenMix: 25 } } });
+  const out = cfg.resolveSiteOverride(config, 'Sub.GitHub.COM');
+  assert.equal(out.host, 'github.com');
+  assert.equal(out.exact, false);
+  assert.equal(out.override.evenMix, 25);
+});
+
+test('resolveSiteOverride returns a single-label host as an exact match', () => {
+  const config = cfg.normalizeConfig({ sites: { localhost: { evenMix: 5 } } });
+  const out = cfg.resolveSiteOverride(config, 'localhost');
+  assert.equal(out.host, 'localhost');
+  assert.equal(out.exact, true);
+});
+
+test('resolveSiteOverride does not mutate the config or the hostname', () => {
+  const config = cfg.normalizeConfig({ sites: { 'github.com': { evenMix: 25 } } });
+  const snapshot = JSON.parse(JSON.stringify(config));
+  cfg.resolveSiteOverride(config, 'sub.github.com');
+  assert.deepEqual(config, snapshot);
 });
 
 // ---------------------------------------------------------------------------

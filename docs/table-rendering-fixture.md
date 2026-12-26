@@ -1,6 +1,6 @@
 # Table rendering fixture
 
-A local HTML page that renders the fourteen table shapes the extension touches, so
+A local HTML page that renders the fifteen table shapes the extension touches, so
 maintainers can see what `content.css` actually produces instead of reasoning
 about selectors. CSS selector tests prove the rules exist; they cannot show the
 resulting pixels.
@@ -72,11 +72,12 @@ Each section states its own expectation inline. Summary:
 | 7 | Selected row | The selection cue stays distinguishable from the stripe tint on rest and hover, in both themes. |
 | 8 | Interactive ARIA grid | Completely untouched: no row tint, hover tint, or outline. The site's own per-cell colors render as authored. |
 | 9 | Custom surface tables | Tables with opaque custom row backgrounds the extension does not know. The fixture's mirrored sampler writes `--zs-tint` with the polarity that contrasts the *surface*, not the page: white tint on the dark-surface table and black tint on the light-surface table, in both themes. |
-| 10 | Parent panel surfaces | Tables whose rows are fully transparent; the opaque surface lives on a parent `<div>` panel. The sampler walks each owned row up through its ancestors to the nearest opaque computed background, so the dark-panel table still gets a white tint and the light-panel table a black tint, in both themes. |
+| 10 | Parent panel surfaces | Tables whose rows are fully transparent; the opaque surface lives on a parent `<div>` panel. The sampler walks each owned row up through its ancestors to the nearest opaque computed background, so the dark-panel table still gets a white tint and the light-panel table a black tint, in both themes. The dark panel, its header row, and caption use fixed contrasting foreground/surface colors so they remain readable in both page themes. |
 | 11 | Uniform table (control) | Every row carries the same opaque background, so the todo 008 detector finds no alternating signal. No `data-zs-native-stripes` marker; the extension's base stripe tint applies as normal. This is the control proving detection does not over-trigger. |
 | 12 | Table inside a `role="main"` landmark | A plain data table inside an accessible `[role="main"]` landmark that is **not** nested inside the native `<main>`. It must receive the same parity markers and tint as the tables inside native `<main>` — the landmark selector covers both forms. **Agendo todo 009.** |
 | 13 | Interactive ARIA grid inside `role="main"` | An interactive grid placed inside the same `[role="main"]` landmark. It must remain completely untouched: landmark eligibility does not pull `role="grid"` tables back in. This is the negative case for todo 009. |
 | 14 | Layout table outside the landmarks | A layout-style table in the page chrome, outside both the native `<main>` and any `[role="main"]` landmark. It must stay completely unstyled: no parity markers, no tint, no native-stripe marker. This is the scope-leak control for todo 009. |
+| 15 | Keyboard focus row highlighting | Rows carry focusable links and buttons. Keyboard focus highlights the row with the same tint and outline as pointer hover; the highlight follows focus between rows and disappears when focus leaves the table. Focus and pointer hover can overlap on different rows simultaneously. **Agendo todo 013.** |
 
 Example 8 is the visual counterpart to the text-level guard in
 `tests/content-css.test.js`, which asserts every table-row selector carries
@@ -141,6 +142,41 @@ The fixture's mirrored scripts use the same combined selector
 runtime, so the fixture shows exactly what the runtime decides for each landmark
 form.
 
+## Keyboard focus row highlighting (todo 013)
+
+The runtime treats `:focus-within` on a row as an alternate trigger for the hover
+row treatment: the same stripe/hover tint and outline apply when a row contains
+keyboard focus. Example 15 demonstrates the manual checks:
+
+- **Within a row** — tab between the link and the button in a row; the row stays
+  highlighted. The highlight follows the focused controls, not the pointer.
+- **Between rows** — tab from one row's controls to the next; the highlight
+  transfers to the row that now contains focus.
+- **Leaving the table** — tab past the table to the focusable link below it; the
+  row highlight disappears when focus leaves the table.
+- **Overlap with pointer hover** — hover a different row while a row is
+  keyboard-focused; both rows are highlighted at once. Neither cue suppresses the
+  other.
+- **Native focus rings** — the link and button inside a focused row keep their own
+  focus indicators over the row tint.
+- **Semantic backgrounds** — the row's own background color (including status and
+  selection cues) is preserved; the highlight composites over it rather than
+  replacing it.
+
+`role="grid"` tables (examples 8 and 13) remain excluded, so focus highlighting
+never touches them.
+
+## Forced-colors verification (todo 014)
+
+Use the browser's Rendering/DevTools emulation control to switch the
+`forced-colors` media feature from `none` to `active`, then back to `none`.
+In forced-colors mode, the browser suppresses the extension's gradient row
+tints and remaps page text, selection/status surfaces, and focus outlines to
+the system palette. Confirm that focused links keep their native indicator and
+the row outline stays visible; do not disable the browser's forced-color
+adjustments. Switch back to `none` and confirm the original theme colors,
+semantic backgrounds, and extension tint/outline return without reloading.
+
 ## Native zebra preservation (todo 008)
 
 The detector runs per `<tbody>` of every eligible table (descendant tables under
@@ -184,6 +220,9 @@ extension.
 - Compare the same example across **light** and **dark** before accepting a CSS
   change; a tint that works in one theme can disappear in the other.
 - Hover every row. The hover tint and outline are the most commonly broken part.
+- Tab through example 15's rows. The keyboard focus highlight must track focus
+  between rows and disappear when focus leaves the table; hover a different row
+  at the same time and confirm both cues stay visible.
 - Toggle **Simulate disabled site** and confirm nothing renders — this is the
   flash-prevention state from todo 003.
 - Move the sliders to their extremes (0% and 30/40%) to check the fallbacks and
@@ -205,6 +244,9 @@ those entries. `tests/fixture-packaging.test.js` asserts deterministically that:
 - the fixture mirrors the todo 009 accessible main landmark selector (both the
   native `<main>` and `[role="main"]` forms, `role="grid"` excluded under both,
   and the positive/negative/outside-landmark fixture cases);
+- the fixture mirrors the todo 013 keyboard focus row highlighting (focusable row
+  controls, a focusable target outside the table, and the documented focus/leave/
+  overlap checks);
 - no allowlist entry lives under `tests/`;
 - a real build of both targets stages exactly the allowlist and nothing else;
 - a full release package built from a repository copy that *contains* the

@@ -11,34 +11,21 @@
 // is "no stripes" rather than a flash.
 document.documentElement.dataset.zsDisabled = "true";
 
+// Candidate generation lives in shared/config.js so the popup and the runtime
+// derive the same ordered host list; this thin wrapper preserves the existing
+// content-script API surface and test coverage.
 function getHostCandidates(hostname) {
-  const host = (hostname || "").toLowerCase();
-  if (!host) {
-    return [];
-  }
-
-  const parts = host.split(".").filter(Boolean);
-  if (parts.length <= 1) {
-    return [host];
-  }
-
-  const candidates = [host];
-  for (let i = 1; i < parts.length - 1; i += 1) {
-    candidates.push(parts.slice(i).join("."));
-  }
-
-  return candidates;
+  return ZSConfig.getHostCandidates(hostname);
 }
 
+/**
+ * Thin wrapper over the shared resolver, kept for the existing test and API
+ * surface. The shared `ZSConfig.resolveSiteOverride` is the single source of
+ * truth for exact-then-parent host resolution; this only unwraps the override
+ * object the runtime consumes.
+ */
 function resolveSiteOverrideForHost(config, hostname) {
-  const candidates = getHostCandidates(hostname);
-  for (const candidate of candidates) {
-    if (config.sites[candidate]) {
-      return config.sites[candidate];
-    }
-  }
-
-  return null;
+  return ZSConfig.resolveSiteOverride(config, hostname)?.override ?? null;
 }
 
 function clearPreset() {

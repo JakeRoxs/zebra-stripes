@@ -107,7 +107,7 @@ test('the table-rendering fixture exists at its documented path', () => {
     'Sticky header', 'Status-colored rows', 'Selected row', 'Interactive ARIA grid',
     'Custom surface tables', 'Parent panel surfaces', 'Uniform table (control)',
     'Table inside a role="main" landmark', 'Interactive ARIA grid inside role="main"',
-    'Layout table outside the landmarks',
+    'Layout table outside the landmarks', 'Keyboard focus row highlighting',
   ]) {
     assert.ok(html.includes(label), `fixture must include the "${label}" example`);
   }
@@ -146,6 +146,16 @@ test('the fixture mirrors the todo 006 adaptive surface sampler', () => {
     'fixture must include a dark parent panel with transparent rows');
   assert.match(html, /panel-light/,
     'fixture must include a light parent panel with transparent rows');
+  // Panels carry fixed foreground colors so their text stays readable
+  // regardless of the page theme.
+  assert.match(html, /\.panel-dark\s*\{[^}]*color: #e6edf3/,
+    'dark panel must keep a fixed light foreground for readability');
+  assert.match(html, /\.panel-dark thead th\s*\{[^}]*background: #1c2333;[^}]*color: #e6edf3/,
+    'dark-panel table headers must use a dark surface and light text');
+  assert.match(html, /\.panel-dark caption\s*\{[^}]*color: #c9d1d9/,
+    'dark-panel caption must use a readable light foreground');
+  assert.match(html, /\.panel-light\s*\{[^}]*color: #1f2328/,
+    'light panel must keep a fixed dark foreground for readability');
   // Nested-table ownership guard and scoped column headers (SonarLint S5256).
   assert.match(html, /row\.closest\('table'\) !== table/,
     'fixture sampler must skip nested-table rows');
@@ -228,6 +238,22 @@ test('the fixture mirrors the todo 008 native zebra detector', () => {
     'doc must disclose that the color pattern is heuristic');
 });
 
+test('the fixture documentation names the todo 013 keyboard focus contract', () => {
+  const doc = fs.readFileSync(path.join(ROOT, DOC_REL), 'utf8');
+  assert.match(doc, /keyboard focus row highlighting/i,
+    'doc must name the todo 013 keyboard focus contract');
+  assert.ok(doc.includes('todo 013'),
+    'doc must reference the todo number');
+});
+
+test('the fixture documentation records the todo 014 forced-colors mode-switch check', () => {
+  const doc = fs.readFileSync(path.join(ROOT, DOC_REL), 'utf8');
+  assert.match(doc, /Forced-colors verification \(todo 014\)/i);
+  assert.match(doc, /from `none` to `active`, then back to `none`/);
+  assert.match(doc, /focused links keep their native indicator/);
+  assert.match(doc, /theme colors,\s+semantic backgrounds,\s+and extension tint\/outline return/);
+});
+
 test('the fixture mirrors the todo 009 accessible main landmark selector', () => {
   const abs = path.join(ROOT, ...FIXTURE_REL.split('/'));
   const html = fs.readFileSync(abs, 'utf8');
@@ -266,6 +292,44 @@ test('the fixture mirrors the todo 009 accessible main landmark selector', () =>
     'doc must state that tables outside both landmarks are never touched');
   assert.ok(doc.includes(COMBINED),
     'doc must show the combined selector the fixture mirrors');
+});
+
+test('the fixture mirrors the todo 013 keyboard focus row highlighting', () => {
+  const abs = path.join(ROOT, ...FIXTURE_REL.split('/'));
+  const html = fs.readFileSync(abs, 'utf8');
+  // The focus example must name the behavior and contain focusable controls
+  // inside rows: at least one link and one button per row.
+  assert.match(html, /Keyboard focus row highlighting/,
+    'fixture must name the keyboard focus example');
+  assert.match(html, /<a href="#focus-outside">View details<\/a>/,
+    'focus example must contain focusable links inside rows');
+  assert.match(html, /<button type="button">Sync now<\/button>/,
+    'focus example must contain focusable buttons inside rows');
+  const focusExampleStart = html.indexOf('<!-- 15. Keyboard focus row highlighting');
+  const focusExampleEnd = html.indexOf('<!-- Focusable target outside the table', focusExampleStart);
+  const focusExample = html.slice(focusExampleStart, focusExampleEnd);
+  assert.match(focusExample, /<tr class="row-status-warning">/,
+    'focus example must exercise a semantic row background under the focus tint');
+  // The focus example must include a focusable target outside the table so the
+  // leave check is possible.
+  assert.match(html, /id="focus-outside"/,
+    'fixture must include a focusable target outside the table');
+  // Docs must explain the focus movement, leave, and overlap checks.
+  const doc = fs.readFileSync(path.join(ROOT, DOC_REL), 'utf8');
+  assert.match(doc, /Keyboard focus row highlighting/i,
+    'doc must have a section explaining the keyboard focus behavior');
+  assert.ok(doc.includes(':focus-within'),
+    'doc must name the focus-within trigger');
+  assert.ok(doc.includes('transfers'),
+    'doc must explain that the highlight follows focus between rows');
+  assert.ok(doc.includes('disappears'),
+    'doc must explain that the highlight disappears when focus leaves the table');
+  assert.ok(doc.includes('both rows are highlighted'),
+    'doc must explain the overlap with pointer hover');
+  assert.ok(doc.includes('native focus rings') || doc.includes('Native focus rings'),
+    'doc must explain that child focus rings stay visible');
+  assert.ok(doc.includes('Semantic backgrounds') || doc.includes('semantic backgrounds'),
+    'doc must explain that semantic backgrounds are preserved');
 });
 
 test('the fixture documentation exists and names the fixture path', () => {

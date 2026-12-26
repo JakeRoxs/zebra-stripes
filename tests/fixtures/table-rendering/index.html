@@ -132,8 +132,12 @@ thead th { background: var(--fixture-card); font-weight: 600; }
 /* Parent panels carrying the opaque surface; the tables inside have fully
    transparent rows. The sampler walks ancestors to find these. Fixed across
    themes, like the row-level custom surfaces. */
-.panel-dark { background: #10141c; padding: .6rem; border-radius: 6px; }
-.panel-light { background: #eef2f7; padding: .6rem; border-radius: 6px; }
+/* Panel foregrounds are fixed across themes, like the fixed panel backgrounds, so
+   panel text stays readable regardless of the page theme. */
+.panel-dark { background: #10141c; color: #e6edf3; padding: .6rem; border-radius: 6px; }
+.panel-dark thead th { background: #1c2333; color: #e6edf3; }
+.panel-dark caption { color: #c9d1d9; }
+.panel-light { background: #eef2f7; color: #1f2328; padding: .6rem; border-radius: 6px; }
 [hidden] { display: none !important; }
 .row-hidden { display: none !important; }
 /* Parity demo chrome (fixture only). */
@@ -153,7 +157,7 @@ thead th { background: var(--fixture-card); font-weight: 600; }
 </head>
 <body>
 
-<header class="fixture-bar">
+<header class="fixture-bar" id="top">
   <h1>Zebra Stripes — table rendering fixture</h1>
   <p>
     Local rendering harness for <code>content.css</code>. Open this file directly in
@@ -470,7 +474,8 @@ thead th { background: var(--fixture-card); font-weight: 600; }
     <p class="expect"><strong>Expected:</strong> the dark-panel table gets a <strong>white</strong> tint and the
       light-panel table a <strong>black</strong> tint in <em>both</em> themes. The opaque background is on the
       parent <code>&lt;div&gt;</code>, not the rows; the sampler must find it by walking ancestors, and the
-      page theme must not change the polarity.</p>
+      page theme must not change the polarity. The panel keeps a <strong>fixed foreground color</strong> in
+      both themes so its text stays readable regardless of the page theme.</p>
   </section>
 
   <!-- 11. Uniform table control -->
@@ -493,6 +498,51 @@ thead th { background: var(--fixture-card); font-weight: 600; }
       <code>&lt;tbody&gt;</code>; the extension's base stripe tint applies to even rows as normal. Compare with
       example 4, which <em>is</em> marked and keeps its site colors.</p>
   </section>
+
+  <!-- 15. Keyboard focus row highlighting (todo 013) -->
+  <section class="example">
+    <h2>15. Keyboard focus row highlighting</h2>
+    <p class="note">Each row carries keyboard-focusable controls (a link and a button). The runtime treats
+      <code>:focus-within</code> on a row as an alternate trigger for the hover tint and outline, so keyboard
+      focus highlights the row the same way pointer hover does. Tab between the controls inside one row and the
+      highlight stays with that row; tab into the next row and the highlight transfers; tab out of the table and
+      it disappears. The controls keep their own native focus rings, and the row's semantic background survives —
+      the highlight composites over them rather than replacing them. Hovering a different row while a row is
+      keyboard-focused is fine: both cues stay visible at once.</p>
+    <table>
+      <caption>Deployments with per-row actions</caption>
+      <thead><tr><th scope="col">Region</th><th scope="col">Details</th><th scope="col">Action</th></tr></thead>
+      <tbody>
+        <tr class="row-status-warning">
+          <td>us-east-1</td>
+          <td><a href="#focus-outside">View details</a></td>
+          <td><button type="button">Sync now</button></td>
+        </tr>
+        <tr>
+          <td>us-west-2</td>
+          <td><a href="#focus-outside">View details</a></td>
+          <td><button type="button">Sync now</button></td>
+        </tr>
+        <tr>
+          <td>eu-central-1</td>
+          <td><a href="#focus-outside">View details</a></td>
+          <td><button type="button">Sync now</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> the focused row shows the same stripe/hover tint and outline as a
+      hovered row. The highlight follows focus between rows and disappears when focus leaves the table. Child
+      controls keep their native focus rings over the tint, and the row's semantic background is preserved. With
+      the pointer hovering a different row, both the focused row and the hovered row are highlighted simultaneously.</p>
+    <p><strong>Agendo todo 013.</strong> Tab past the table to the link below and confirm the row highlight is
+      removed when focus leaves the table.</p>
+  </section>
+
+  <!-- Focusable target outside the table for the todo 013 leave check -->
+  <p class="landmark-note">
+    Focusable outside target:
+    <a href="#top" id="focus-outside">back to the top of the fixture</a>
+  </p>
 
 </main>
 

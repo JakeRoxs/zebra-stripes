@@ -23,6 +23,11 @@
  * hover tint and outline rules stay active for marked and unmarked tbodies
  * alike. Uniform tables are never marked and keep the full extension stripe.
  *
+ * Keyboard focus mirrors hover: the same row tint and outline are painted
+ * when a row contains the focused element (`:focus-within`), so keyboard
+ * users get the same parity feedback as mouse users. Focus styling stays on
+ * the row; focused child links/buttons are never re-styled.
+ *
  * Uses !important to keep the tint visible over ordinary row backgrounds.
  * The adaptive tint derives from `var(--zs-tint, var(--zs-text))`: content.js
  * samples each table's real computed surface color once per theme change and
@@ -34,7 +39,9 @@
  *
  * Tables are striped under either the native `<main>` landmark or an
  * accessible `[role="main"]` landmark (todo 009); tables outside any main
- * landmark stay untouched.
+ * landmark stay untouched. Every hover/focus rule below carries the grid
+ * exclusion and the disabled-site gate, in both the fallback and the
+ * color-mix path (todo 013).
  *
  * Interactive ARIA grids are excluded so sites can preserve their own
  * per-cell colors and layout. Every table-row selector must keep that
@@ -77,7 +84,9 @@ main,
 }
 
 :root:not([data-zs-disabled="true"]) main table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:hover,
-:root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:hover {
+:root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:hover,
+:root:not([data-zs-disabled="true"]) main table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:focus-within,
+:root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:focus-within {
   background-image: linear-gradient(
     rgba(127, 127, 127, var(--zs-hover-alpha)),
     rgba(127, 127, 127, var(--zs-hover-alpha))
@@ -87,7 +96,9 @@ main,
 }
 
 :root:not([data-zs-disabled="true"]) main table:not([role="grid"]) tbody tr[data-zs-parity="even"]:hover,
-:root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="even"]:hover {
+:root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="even"]:hover,
+:root:not([data-zs-disabled="true"]) main table:not([role="grid"]) tbody tr[data-zs-parity="even"]:focus-within,
+:root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="even"]:focus-within {
   background-image: linear-gradient(
     rgba(127, 127, 127, var(--zs-hover-even-alpha)),
     rgba(127, 127, 127, var(--zs-hover-even-alpha))
@@ -107,7 +118,9 @@ main,
   }
 
   :root:not([data-zs-disabled="true"]) main table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:hover,
-  :root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:hover {
+  :root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:hover,
+  :root:not([data-zs-disabled="true"]) main table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:focus-within,
+  :root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="odd"]:focus-within {
     background-image: linear-gradient(
       color-mix(in srgb, var(--zs-tint, var(--zs-text)) var(--zs-hover-mix), transparent),
       color-mix(in srgb, var(--zs-tint, var(--zs-text)) var(--zs-hover-mix), transparent)
@@ -116,7 +129,9 @@ main,
   }
 
   :root:not([data-zs-disabled="true"]) main table:not([role="grid"]) tbody tr[data-zs-parity="even"]:hover,
-  :root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="even"]:hover {
+  :root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="even"]:hover,
+  :root:not([data-zs-disabled="true"]) main table:not([role="grid"]) tbody tr[data-zs-parity="even"]:focus-within,
+  :root:not([data-zs-disabled="true"]) [role="main"] table:not([role="grid"]) tbody tr[data-zs-parity="even"]:focus-within {
     background-image: linear-gradient(
       color-mix(in srgb, var(--zs-tint, var(--zs-text)) var(--zs-hover-even-mix), transparent),
       color-mix(in srgb, var(--zs-tint, var(--zs-text)) var(--zs-hover-even-mix), transparent)

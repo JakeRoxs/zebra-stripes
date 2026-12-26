@@ -7,6 +7,12 @@ const SAVE_DEBOUNCE_MS = 150;
 
 let currentHost = "";
 let activeEls = null;
+/**
+ * The last config read from storage (or written by this popup). Kept so the
+ * preview and toggle can resolve the override that would apply *after* the
+ * form's current siteEnabled state, including parent-domain inheritance.
+ */
+let currentConfig = null;
 
 // Save pipeline state. Rapid slider input queues the latest form state; a
 // single worker persists it so only one storage write is ever in flight.
@@ -59,27 +65,151 @@ function setSiteControlsEnabled(els, enabled) {
   els.siteOutline.disabled = !enabled;
 }
 
+/** The global default preset as currently shown in the form. */
+function formDefaultPreset(els) {
+  return ZSConfig.normalizePreset({
+    evenMix: els.defaultEven.value,
+    hoverMix: els.defaultHover.value,
+    hoverOutline: els.defaultOutline.checked,
+  });
+}
+
+/** The per-site preset as currently shown in the form. */
+function formSitePreset(els) {
+  return ZSConfig.normalizePreset({
+    evenMix: els.siteEven.value,
+    hoverMix: els.siteHover.value,
+    hoverOutline: els.siteOutline.checked,
+  });
+}
+
+/**
+ * Sync the disabled/enabled state of the per-site controls.
+ *
+ * The per-site mix fields are only editable when the user has deliberately
+ * checked "Use override for this host"; an inherited parent override is
+ * display-only, so its values are shown but not editable.
+ */
 function refreshSiteUiState(els) {
   const hasHost = Boolean(currentHost);
   const siteOverrideEnabled = hasHost && Boolean(els.siteEnabled.checked);
-  const siteIsActive = siteOverrideEnabled && Boolean(els.siteActive.checked);
   els.siteEnabled.disabled = !hasHost;
   els.siteActive.disabled = !siteOverrideEnabled;
-  setSiteControlsEnabled(els, siteIsActive);
+  setSiteControlsEnabled(els, siteOverrideEnabled && Boolean(els.siteActive.checked));
   if (els.toggleSite) {
     els.toggleSite.disabled = !hasHost;
   }
 }
 
-/** Whether this host's own setting is enabled, independent of the global gate. */
-function siteSettingActive(els) {
+/**
+ * The config the popup would persist if the user saved right now: the last
+ * stored config with the form's current state applied. The preview and the
+ * one-click toggle resolve against this so they reflect unsaved edits — in
+ * particular unchecking "Use override for this host", which must immediately
+ * fall back to the inherited parent override or the default preset.
+ *
+ * Fields the caller did not supply are left at their stored values, so a
+ * partially-specified element set still resolves correctly.
+ */
+function projectFormConfig(els) {
+  const config = currentConfig
+    ? JSON.parse(JSON.stringify(currentConfig))
+    : ZSConfig.normalizeConfig({});
+
+  if (!els?.globalEnabled) {
+    return config;
+  }
+  config.globalEnabled = Boolean(els.globalEnabled.checked);
+
+  if (els.defaultEven && els.defaultHover && els.defaultOutline) {
+    config.default = formDefaultPreset(els);
+  }
+
   if (!currentHost) {
-    return false;
+    return config;
   }
-  if (els.siteEnabled.checked) {
-    return Boolean(els.siteActive.checked);
+
+  // A partially-specified element set cannot be projected; leave sites alone.
+  if (!els.siteEnabled) {
+    return config;
   }
-  return true;
+
+  // Unchecking "Use override for this host" must immediately drop the exact
+  // override so the resolver falls back to the inherited parent or the
+  // default preset.
+  if (!els.siteEnabled.checked) {
+    delete config.sites[currentHost];
+    return config;
+  }
+
+  if (els.siteActive && els.siteEven && els.siteHover && els.siteOutline) {
+    config.sites[currentHost] = {
+      enabled: Boolean(els.siteActive.checked),
+      ...formSitePreset(els),
+    };
+    return config;
+  }
+
+  // Only the enable checkbox is known: keep the stored preset and flip the
+  // enabled flag rather than inventing mix values.
+  const stored = config.sites[currentHost];
+  if (els.siteActive && stored) {
+    config.sites[currentHost] = { ...stored, enabled: Boolean(els.siteActive.checked) };
+    return config;
+  }
+
+  delete config.sites[currentHost];
+  return config;
+}
+
+/**
+ * The override that actually applies to the current host right now.
+ *
+ * When the user has checked "Use override for this host" the form's own
+ * per-site values are authoritative. Otherwise the popup falls back to the
+ * shared exact-then-parent resolver over the config the form would persist,
+ * so an inherited parent override is reflected even though the form shows it
+ * as display-only.
+ *
+ * Returns `{ source, host, enabled }` where source is "exact", "inherited",
+ * or "none".
+ */
+function resolveSiteState(els) {
+  if (!currentHost) {
+    return { source: "none", host: "", enabled: true };
+  }
+
+  const resolution = ZSConfig.resolveSiteOverride(projectFormConfig(els), currentHost);
+  if (!resolution) {
+    return { source: "none", host: "", enabled: true };
+  }
+
+  return {
+    source: resolution.exact ? "exact" : "inherited",
+    host: resolution.host,
+    enabled: resolution.override.enabled !== false,
+  };
+}
+
+/** Whether the current host is effectively enabled, independent of the global gate. */
+function siteSettingActive(els) {
+  return resolveSiteState(els).enabled;
+}
+
+/** The preset the preview and toggle must seed from for the current state. */
+function sitePresetFor(els, state) {
+  if (state.source === "none") {
+    return formDefaultPreset(els);
+  }
+  if (state.source === "inherited") {
+    // The inherited override is display-only; show its own preset rather than
+    // whatever the disabled form fields happen to hold from an earlier edit.
+    const resolution = ZSConfig.resolveSiteOverride(projectFormConfig(els), currentHost);
+    if (resolution && !resolution.exact) {
+      return ZSConfig.normalizePreset(resolution.override);
+    }
+  }
+  return formSitePreset(els);
 }
 
 /** Deterministic label for the one-click current-site toggle. */
@@ -98,23 +228,29 @@ function updateToggleLabel(els) {
 /**
  * One-click disable/re-enable of Zebra Stripes for the current host.
  *
- * Disabling seeds (or updates) the current-host override with enabled:false
- * while preserving the site mix values shown in the form (which inherit the
- * defaults when no override existed). Re-enabling flips the override back to
- * enabled:true without touching its mix values. globalEnabled, the default
- * preset, and every other host are never modified; the change flows through
- * the normal coalesced save pipeline. When globalEnabled is off the local
- * site setting can still be changed, but global styling remains off.
+ * A click promotes the host to an exact override carrying the inverse of its
+ * currently effective enabled state, seeded from the preset already displayed
+ * in the form so nothing the user can see changes. This covers inherited
+ * parent overrides as well as exact ones and the no-override default case.
+ * globalEnabled, the default preset, and every other host are never modified;
+ * the change flows through the normal coalesced save pipeline. When
+ * globalEnabled is off the local site setting can still be changed, but
+ * global styling remains off.
  */
 function handleToggleSiteClick(els) {
   if (!currentHost) {
     return;
   }
-  const active = siteSettingActive(els);
+  const state = resolveSiteState(els);
+  const preset = sitePresetFor(els, state);
   els.siteEnabled.checked = true;
-  els.siteActive.checked = !active;
+  els.siteActive.checked = !state.enabled;
+  els.siteEven.value = String(preset.evenMix);
+  els.siteHover.value = String(preset.hoverMix);
+  els.siteOutline.checked = preset.hoverOutline !== false;
   updateValueLabels(els);
   refreshSiteUiState(els);
+  updateSiteSourceLabel(els);
   updateToggleLabel(els);
   applyPreview(els);
   requestSave(els);
@@ -137,35 +273,43 @@ function handleToggleSiteClick(els) {
 // ---------------------------------------------------------------------------
 
 function computePreviewState(els) {
-  const hasHost = Boolean(currentHost);
-  const siteOverrideEnabled = hasHost && Boolean(els.siteEnabled.checked);
+  const state = resolveSiteState(els);
 
   if (!els.globalEnabled.checked) {
-    return { active: false, source: "default", reason: "global" };
-  }
-  if (siteOverrideEnabled) {
+    // The global gate wins, but the resolved source domain is still reported
+    // so the status never implies the values belong to the current host.
     return {
-      active: Boolean(els.siteActive.checked),
-      source: "site",
-      reason: els.siteActive.checked ? "site" : "site-inactive",
+      active: false,
+      source: "default",
+      reason: "global",
+      host: state.host,
+      inherited: state.source === "inherited",
     };
   }
-  return { active: true, source: "default", reason: "default" };
+  if (state.source === "none") {
+    return { active: true, source: "default", reason: "default" };
+  }
+
+  const inherited = state.source === "inherited";
+  if (!state.enabled) {
+    return { active: false, source: "site", reason: "site-inactive", host: state.host, inherited };
+  }
+  return { active: true, source: "site", reason: "site", host: state.host, inherited };
 }
 
-function previewPreset(els, source) {
-  if (source === "site") {
-    return ZSConfig.normalizePreset({
-      evenMix: els.siteEven.value,
-      hoverMix: els.siteHover.value,
-      hoverOutline: els.siteOutline.checked,
+function previewPreset(els, state) {
+  // Accept the legacy string source as well as the full preview state object.
+  const resolved = typeof state === "string" ? { source: state } : state;
+  if (resolved.source === "site") {
+    // The preview state carries its own reason/host/inherited fields rather
+    // than the resolver's source vocabulary; translate so sitePresetFor picks
+    // the inherited override's own preset instead of the disabled form fields.
+    return sitePresetFor(els, {
+      source: resolved.inherited ? "inherited" : "exact",
+      host: resolved.host,
     });
   }
-  return ZSConfig.normalizePreset({
-    evenMix: els.defaultEven.value,
-    hoverMix: els.defaultHover.value,
-    hoverOutline: els.defaultOutline.checked,
-  });
+  return formDefaultPreset(els);
 }
 
 /** Mirror content.js applyPreset so the preview matches the painted result. */
@@ -197,16 +341,22 @@ function previewMixValues(preset, active) {
 }
 
 function describePreviewSource(state) {
+  // An inherited override is not this host's own setting, so the preview
+  // names the domain it actually comes from. This applies even when the
+  // global gate is off: the status must not imply the values belong to the
+  // current host.
+  const suffix = state.inherited ? ` (inherited from ${state.host})` : "";
+
   if (state.reason === "global") {
-    return "Zebra Stripes is off";
+    return `Zebra Stripes is off${suffix}`;
   }
-  if (state.reason === "site-inactive") {
-    return `Off for ${currentHost}`;
+  if (state.source !== "site") {
+    return "Previewing default settings";
   }
-  if (state.source === "site") {
-    return `Previewing ${currentHost}`;
-  }
-  return "Previewing default settings";
+
+  return state.reason === "site-inactive"
+    ? `Off for ${currentHost}${suffix}`
+    : `Previewing ${currentHost}${suffix}`;
 }
 
 function previewAriaLabel(state, preset) {
@@ -229,7 +379,7 @@ function applyPreview(els) {
   }
 
   const state = computePreviewState(els);
-  const preset = previewPreset(els, state.source);
+  const preset = previewPreset(els, state);
   preview.dataset.previewState = state.active ? "active" : "off";
 
   if (preview.style?.setProperty) {
@@ -265,7 +415,8 @@ function readConfig() {
         reject(storageFailure("Settings read failed"));
         return;
       }
-      resolve(ZSConfig.normalizeConfig(result?.[ZSConfig.STORAGE_KEY]));
+      currentConfig = ZSConfig.normalizeConfig(result?.[ZSConfig.STORAGE_KEY]);
+      resolve(currentConfig);
     });
   });
 }
@@ -278,6 +429,7 @@ function writeConfig(config) {
         reject(storageFailure("Settings write failed"));
         return;
       }
+      currentConfig = config;
       resolve();
     });
   });
@@ -789,6 +941,22 @@ async function resetSiteToDefault(els) {
     return;
   }
 
+  // Reset removes only an exact override for this host. Anything inherited
+  // from a parent domain is left alone; the resolver then re-resolves and the
+  // parent override becomes effective again.
+  const resolution = ZSConfig.resolveSiteOverride(config, currentHost);
+  if (!resolution?.exact) {
+    currentConfig = config;
+    populateForm(els, config, currentHost);
+    setStatus(
+      els,
+      resolution
+        ? `Already inheriting from ${resolution.host}`
+        : "No override for this site",
+    );
+    return;
+  }
+
   delete config.sites[currentHost];
 
   try {
@@ -798,9 +966,16 @@ async function resetSiteToDefault(els) {
     return;
   }
 
+  currentConfig = config;
   lastPersistedSnapshot = null;
   populateForm(els, config, currentHost);
-  setStatus(els, "Reset this site to default");
+  const inherited = ZSConfig.resolveSiteOverride(config, currentHost);
+  setStatus(
+    els,
+    inherited
+      ? `Reset this site; inheriting from ${inherited.host}`
+      : "Reset this site to default",
+  );
 }
 
 async function resetAllSettings(els) {
@@ -824,13 +999,32 @@ async function resetAllSettings(els) {
   setStatus(els, "Reset all settings");
 }
 
+/**
+ * When the exact override is unchecked, the per-site fields fall back to
+ * display-only status. Mirror the resolved inherited (or default) preset into
+ * them so the form never shows values the runtime would not apply.
+ */
+function syncSiteFieldsFromResolution(els) {
+  const state = resolveSiteState(els);
+  if (state.source === "exact") {
+    return;
+  }
+  const preset = sitePresetFor(els, state);
+  els.siteEven.value = String(preset.evenMix);
+  els.siteHover.value = String(preset.hoverMix);
+  els.siteOutline.checked = preset.hoverOutline !== false;
+  els.siteActive.checked = state.enabled;
+}
+
 function wireSaveHandlers(els) {
   activeEls = els;
   wirePopupCloseHandlers();
 
   const onInput = () => {
+    syncSiteFieldsFromResolution(els);
     updateValueLabels(els);
     refreshSiteUiState(els);
+    updateSiteSourceLabel(els);
     updateToggleLabel(els);
     applyPreview(els);
     requestSave(els);
@@ -887,23 +1081,28 @@ function wireSaveHandlers(els) {
 
 function populateForm(els, config, host) {
   currentHost = host;
+  currentConfig = config;
   els.globalEnabled.checked = config.globalEnabled !== false;
-  els.siteLabel.textContent = host ? `Current host: ${host}` : "Current host: unavailable";
+
+  // Resolve through the shared exact-then-parent resolver so the popup shows
+  // the same effective preset the content script applies. An inherited match
+  // is display-only: siteEnabled stays unchecked until the user deliberately
+  // promotes it to an exact override.
+  const resolution = host ? ZSConfig.resolveSiteOverride(config, host) : null;
+  const effectiveOverride = resolution?.override ?? null;
+  const effectivePreset = ZSConfig.normalizePreset(effectiveOverride ?? config.default);
+  const effectiveEnabled = effectiveOverride ? effectiveOverride.enabled !== false : true;
+
+  els.siteLabel.textContent = describeSiteSource(host, resolution);
+  els.siteActive.checked = effectiveEnabled;
+  els.siteEnabled.checked = Boolean(resolution?.exact);
+  els.siteEven.value = String(effectivePreset.evenMix);
+  els.siteHover.value = String(effectivePreset.hoverMix);
+  els.siteOutline.checked = effectivePreset.hoverOutline !== false;
 
   els.defaultEven.value = String(config.default.evenMix);
   els.defaultHover.value = String(config.default.hoverMix);
   els.defaultOutline.checked = config.default.hoverOutline !== false;
-
-  const siteOverride = host ? config.sites[host] : null;
-  const siteEnabled = Boolean(siteOverride);
-  const siteIsActive = siteEnabled ? siteOverride.enabled !== false : true;
-  const effectiveSitePreset = ZSConfig.normalizePreset(siteOverride ?? config.default);
-
-  els.siteActive.checked = siteIsActive;
-  els.siteEnabled.checked = siteEnabled;
-  els.siteEven.value = String(effectiveSitePreset.evenMix);
-  els.siteHover.value = String(effectiveSitePreset.hoverMix);
-  els.siteOutline.checked = effectiveSitePreset.hoverOutline !== false;
 
   if (host) {
     els.siteEnabled.disabled = false;
@@ -925,6 +1124,34 @@ function populateForm(els, config, host) {
   updateValueLabels(els);
   updateToggleLabel(els);
   applyPreview(els);
+}
+
+/**
+ * Source wording for the current host. "Exact override" is only claimed when
+ * the resolved domain is the host itself; an inherited match names the domain
+ * it comes from so the popup never implies the values belong to this host.
+ */
+function describeSiteSource(host, resolution) {
+  if (!host) {
+    return "Current host: unavailable";
+  }
+  if (!resolution) {
+    return `Current host: ${host} (no override, using default settings)`;
+  }
+  if (resolution.exact) {
+    return `Current host: ${host} (exact override)`;
+  }
+  return `Current host: ${host} (inherited from ${resolution.host})`;
+}
+
+function updateSiteSourceLabel(els) {
+  if (!els.siteLabel) {
+    return;
+  }
+  const resolution = currentHost
+    ? ZSConfig.resolveSiteOverride(projectFormConfig(els), currentHost)
+    : null;
+  els.siteLabel.textContent = describeSiteSource(currentHost, resolution);
 }
 
 async function init() {
@@ -965,6 +1192,10 @@ if (typeof module !== 'undefined' && module.exports) {
     describePreviewSource,
     previewAriaLabel,
     applyPreview,
+    resolveSiteState,
+    projectFormConfig,
+    sitePresetFor,
+    describeSiteSource,
     readConfig,
     writeConfig,
     getCurrentHost,

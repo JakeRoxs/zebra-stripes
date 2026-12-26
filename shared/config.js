@@ -71,6 +71,57 @@ const ZSConfig = (() => {
     return next;
   }
 
+  /**
+   * Hostname candidates from nearest to farthest: the exact host first, then
+   * each shorter parent suffix. Single-label hosts have no parents.
+   */
+  function getHostCandidates(hostname) {
+    const host = String(hostname || "").toLowerCase();
+    if (!host) {
+      return [];
+    }
+
+    const parts = host.split(".").filter(Boolean);
+    if (parts.length <= 1) {
+      return [host];
+    }
+
+    const candidates = [host];
+    for (let i = 1; i < parts.length - 1; i += 1) {
+      candidates.push(parts.slice(i).join("."));
+    }
+
+    return candidates;
+  }
+
+  /**
+   * Resolve the site override that actually applies to `hostname`.
+   *
+   * This is the single source of truth shared by the content script and the
+   * popup so both agree on which domain's settings are in effect. An exact
+   * host match wins; otherwise the nearest parent suffix with an override is
+   * used, and parent overrides (including `enabled: false`) apply to child
+   * hosts. Returns `null` when no candidate has an override.
+   *
+   * @returns {{ host: string, override: object, exact: boolean } | null}
+   */
+  function resolveSiteOverride(config, hostname) {
+    const host = String(hostname || "").toLowerCase();
+    if (!host) {
+      return null;
+    }
+
+    const sites = config?.sites ?? {};
+    for (const candidate of getHostCandidates(host)) {
+      const override = sites[candidate];
+      if (override) {
+        return { host: candidate, override, exact: candidate === host };
+      }
+    }
+
+    return null;
+  }
+
   return {
     STORAGE_KEY,
     DEFAULT_PRESET,
@@ -78,6 +129,8 @@ const ZSConfig = (() => {
     normalizePreset,
     normalizeSiteOverride,
     normalizeConfig,
+    getHostCandidates,
+    resolveSiteOverride,
   };
 })();
 

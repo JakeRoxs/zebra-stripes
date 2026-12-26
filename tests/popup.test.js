@@ -313,7 +313,7 @@ test('init reads storage once and populates the form from stored config', async 
   assert.equal(env.getEl('defaultOutline').checked, false);
   assert.equal(env.getEl('defaultEvenValue').textContent, '20');
   assert.equal(env.getEl('defaultHoverValue').textContent, '24');
-  assert.equal(env.getEl('siteLabel').textContent, 'Current host: github.com');
+  assert.equal(env.getEl('siteLabel').textContent, 'Current host: github.com (exact override)');
   assert.equal(env.getEl('siteEnabled').checked, true);
   assert.equal(env.getEl('siteActive').checked, true);
   assert.equal(env.getEl('siteEven').value, '12');
@@ -328,7 +328,10 @@ test('init applies defaults when storage is empty', async () => {
   assert.equal(env.getEl('defaultEven').value, '8');
   assert.equal(env.getEl('defaultHover').value, '16');
   assert.equal(env.getEl('defaultOutline').checked, true);
-  assert.equal(env.getEl('siteLabel').textContent, 'Current host: github.com');
+  assert.equal(
+    env.getEl('siteLabel').textContent,
+    'Current host: github.com (no override, using default settings)',
+  );
 });
 
 test('init disables site controls when the active tab has no http(s) URL', async () => {
@@ -808,6 +811,395 @@ test('toggle then reset removes only the current-host override', async () => {
   const saved = env.setCalls.at(-1)[STORAGE_KEY];
   assert.deepEqual(Object.keys(saved.sites), ['example.com']);
   assert.equal(env.getEl('toggleSite').textContent, 'Turn off for this site');
+});
+
+// ---------------------------------------------------------------------------
+// Inherited site settings (todo 012)
+//
+// content.js resolves overrides from the exact host through parent-domain
+// candidates. The popup must show the same effective preset and source domain,
+// and must not silently convert an inherited setting into an exact-host
+// override just by displaying it.
+// ---------------------------------------------------------------------------
+
+test('an inherited parent override is shown as display-only with its source', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: { 'github.com': { enabled: true, evenMix: 20 } },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  const { resolveSiteState } = require(POPUP_PATH);
+  const els = {
+    globalEnabled: env.getEl('globalEnabled'),
+    siteEnabled: env.getEl('siteEnabled'),
+    siteActive: env.getEl('siteActive'),
+    siteEven: env.getEl('siteEven'),
+    siteHover: env.getEl('siteHover'),
+    siteOutline: env.getEl('siteOutline'),
+    defaultEven: env.getEl('defaultEven'),
+    defaultHover: env.getEl('defaultHover'),
+    defaultOutline: env.getEl('defaultOutline'),
+  };
+
+  assert.equal(
+    env.getEl('siteLabel').textContent,
+    'Current host: sub.github.com (inherited from github.com)',
+  );
+  // Display-only: the user has not deliberately created an exact override.
+  assert.equal(env.getEl('siteEnabled').checked, false);
+  assert.equal(env.getEl('siteEnabled').disabled, false);
+  assert.equal(env.getEl('siteActive').disabled, true);
+  assert.equal(env.getEl('siteEven').disabled, true);
+
+  // The form still shows the inherited values, not the popup defaults.
+  assert.equal(env.getEl('siteEven').value, '20');
+  assert.equal(resolveSiteState(els).source, 'inherited');
+  assert.equal(resolveSiteState(els).host, 'github.com');
+  assert.equal(env.getEl('previewStatus').textContent, 'Previewing sub.github.com (inherited from github.com)');
+});
+
+test('an inherited disabled parent override renders the preview inert', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: { 'github.com': { enabled: false, evenMix: 20 } },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  assert.equal(env.getEl('siteLabel').textContent, 'Current host: sub.github.com (inherited from github.com)');
+  assert.equal(env.getEl('siteActive').checked, false);
+  assert.equal(env.getEl('siteActive').disabled, true);
+  assert.equal(env.getEl('preview').dataset.previewState, 'off');
+  assert.equal(env.getEl('previewStatus').textContent, 'Off for sub.github.com (inherited from github.com)');
+  assert.equal(env.getEl('toggleSite').textContent, 'Turn on for this site');
+});
+
+test('checking the exact override promotes inherited values and refreshes the source label', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: { 'github.com': { enabled: true, evenMix: 20, hoverMix: 24, hoverOutline: false } },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  env.getEl('siteEnabled').checked = true;
+  await fire(env, 'siteEnabled', 'change');
+  await settleSave(env);
+
+  assert.equal(env.getEl('siteLabel').textContent, 'Current host: sub.github.com (exact override)');
+  assert.deepEqual(env.setCalls.at(-1)[STORAGE_KEY].sites['sub.github.com'], {
+    enabled: true,
+    evenMix: 20,
+    hoverMix: 24,
+    hoverOutline: false,
+  });
+});
+
+test('an exact override beats a parent override for the same host', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: {
+        'github.com': { enabled: false, evenMix: 5 },
+        'sub.github.com': { enabled: true, evenMix: 25 },
+      },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  assert.equal(env.getEl('siteLabel').textContent, 'Current host: sub.github.com (exact override)');
+  assert.equal(env.getEl('siteEnabled').checked, true);
+  assert.equal(env.getEl('siteActive').checked, true);
+  assert.equal(env.getEl('siteEven').value, '25');
+  assert.equal(env.getEl('previewStatus').textContent, 'Previewing sub.github.com');
+});
+
+test('a host with no override of its own falls back to the default preset', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 12, hoverMix: 18 },
+      sites: {},
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  assert.equal(
+    env.getEl('siteLabel').textContent,
+    'Current host: sub.github.com (no override, using default settings)',
+  );
+  assert.equal(env.getEl('siteEnabled').checked, false);
+  assert.equal(env.getEl('siteActive').checked, true);
+  assert.equal(env.getEl('siteActive').disabled, true);
+  assert.equal(env.getEl('siteEven').value, '12');
+  assert.equal(env.getEl('previewStatus').textContent, 'Previewing default settings');
+});
+
+test('unchecking the exact override immediately falls back to the parent', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: {
+        'github.com': { enabled: true, evenMix: 20 },
+        'sub.github.com': { enabled: true, evenMix: 25 },
+      },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  assert.equal(env.getEl('siteLabel').textContent, 'Current host: sub.github.com (exact override)');
+
+  const siteEnabled = env.getEl('siteEnabled');
+  siteEnabled.checked = false;
+  await fire(env, 'siteEnabled', 'change');
+
+  // The exact override is gone; the parent override is now effective and the
+  // popup repopulates from the shared resolver.
+  const saved = env.setCalls.at(-1)[STORAGE_KEY];
+  assert.deepEqual(Object.keys(saved.sites), ['github.com']);
+  assert.equal(env.getEl('siteEven').value, '20');
+  assert.equal(env.getEl('siteEnabled').checked, false);
+  assert.equal(env.getEl('siteActive').disabled, true);
+  assert.equal(
+    env.getEl('siteLabel').textContent,
+    'Current host: sub.github.com (inherited from github.com)',
+  );
+});
+
+test('reset from an exact override reveals the inherited parent', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: {
+        'github.com': { enabled: true, evenMix: 20 },
+        'sub.github.com': { enabled: true, evenMix: 25 },
+      },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  env.getEl('resetSite').click();
+  await flush();
+
+  const saved = env.setCalls.at(-1)[STORAGE_KEY];
+  assert.deepEqual(Object.keys(saved.sites), ['github.com']);
+  assert.equal(env.getEl('status').textContent, 'Reset this site; inheriting from github.com');
+  assert.equal(
+    env.getEl('siteLabel').textContent,
+    'Current host: sub.github.com (inherited from github.com)',
+  );
+  assert.equal(env.getEl('siteEnabled').checked, false);
+  assert.equal(env.getEl('siteEven').value, '20');
+});
+
+test('reset with only an inherited override does not write and reports it', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: { 'github.com': { enabled: true, evenMix: 20 } },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  env.getEl('resetSite').click();
+  await flush();
+
+  assert.equal(env.setCalls.length, 0, 'no exact override exists to delete');
+  assert.equal(env.getEl('status').textContent, 'Already inheriting from github.com');
+  assert.equal(env.getEl('siteEnabled').checked, false);
+});
+
+test('the toggle promotes an inherited setting into an exact override', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: {
+        'github.com': { enabled: false, evenMix: 20, hoverMix: 24, hoverOutline: false },
+        'example.com': { enabled: true, evenMix: 10 },
+      },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  assert.equal(env.getEl('toggleSite').textContent, 'Turn on for this site');
+  env.getEl('toggleSite').click();
+  await flush();
+  await settleSave(env);
+
+  const saved = env.setCalls.at(-1)[STORAGE_KEY];
+  // Seeded from the displayed inherited preset, with the inverse enabled flag.
+  assert.deepEqual(saved.sites['sub.github.com'], {
+    enabled: true,
+    evenMix: 20,
+    hoverMix: 24,
+    hoverOutline: false,
+  });
+  // Only the current host changed.
+  assert.deepEqual(saved.sites['github.com'], {
+    enabled: false,
+    evenMix: 20,
+    hoverMix: 24,
+    hoverOutline: false,
+  });
+  assert.deepEqual(saved.sites['example.com'], { enabled: true, evenMix: 10, hoverMix: 16, hoverOutline: true });
+  assert.deepEqual(Object.keys(saved.sites).sort(), ['example.com', 'github.com', 'sub.github.com']);
+  assert.equal(saved.default.evenMix, 8);
+  assert.equal(saved.globalEnabled, true);
+  assert.equal(env.getEl('siteLabel').textContent, 'Current host: sub.github.com (exact override)');
+});
+
+test('the toggle can turn an inherited-enabled host off', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: { 'github.com': { enabled: true, evenMix: 20 } },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  assert.equal(env.getEl('toggleSite').textContent, 'Turn off for this site');
+  env.getEl('toggleSite').click();
+  await flush();
+  await settleSave(env);
+
+  const saved = env.setCalls.at(-1)[STORAGE_KEY];
+  assert.deepEqual(saved.sites['sub.github.com'], {
+    enabled: false,
+    evenMix: 20,
+    hoverMix: 24,
+    hoverOutline: true,
+  });
+  assert.deepEqual(Object.keys(saved.sites), ['github.com', 'sub.github.com']);
+});
+
+test('the toggle works from a host with no override at all', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 12, hoverMix: 18, hoverOutline: false },
+      sites: {},
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  env.getEl('toggleSite').click();
+  await flush();
+  await settleSave(env);
+
+  assert.deepEqual(env.setCalls.at(-1)[STORAGE_KEY].sites, {
+    'sub.github.com': { enabled: false, evenMix: 12, hoverMix: 18, hoverOutline: false },
+  });
+});
+
+test('global-off keeps the inherited override display-only and the preview off', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: false,
+      default: { evenMix: 8, hoverMix: 16 },
+      sites: { 'github.com': { enabled: false, evenMix: 20 } },
+    },
+    { tabUrl: 'https://sub.github.com/x' },
+  );
+
+  assert.equal(env.getEl('globalEnabled').checked, false);
+  assert.equal(env.getEl('siteEnabled').checked, false);
+  assert.equal(env.getEl('preview').dataset.previewState, 'off');
+  assert.equal(
+    env.getEl('previewStatus').textContent,
+    'Zebra Stripes is off (inherited from github.com)',
+  );
+
+  env.getEl('toggleSite').click();
+  await flush();
+  await settleSave(env);
+
+  const saved = env.setCalls.at(-1)[STORAGE_KEY];
+  assert.equal(saved.globalEnabled, false, 'globalEnabled must not change');
+  assert.deepEqual(saved.sites['sub.github.com'], {
+    enabled: true,
+    evenMix: 20,
+    hoverMix: 24,
+    hoverOutline: true,
+  });
+  assert.equal(env.getEl('preview').dataset.previewState, 'off');
+  assert.equal(env.getEl('toggleSite').textContent, 'Turn off for this site');
+});
+
+test('the unavailable-tab path is unchanged by inherited resolution', async () => {
+  const env = await loadPopup(
+    {
+      globalEnabled: true,
+      default: { evenMix: 9, hoverMix: 14 },
+      sites: { 'github.com': { enabled: true, evenMix: 30 } },
+    },
+    { tabUrl: 'chrome://newtab/' },
+  );
+
+  assert.equal(env.getEl('siteLabel').textContent, 'Current host: unavailable');
+  assert.equal(env.getEl('siteEnabled').disabled, true);
+  assert.equal(env.getEl('resetSite').disabled, true);
+  assert.equal(env.getEl('toggleSite').disabled, true);
+  assert.equal(env.getEl('previewStatus').textContent, 'Previewing default settings');
+  assert.equal(env.getEl('preview').style.properties['--pv-even-mix'], '9%');
+
+  env.getEl('resetSite').click();
+  env.getEl('toggleSite').click();
+  await flush();
+  await settleSave(env);
+  assert.equal(env.setCalls.length, 0, 'unavailable tab must not write');
+});
+
+test('popup resolution matches the content script resolution for the same config', async () => {
+  const config = {
+    globalEnabled: true,
+    default: { evenMix: 8, hoverMix: 16, hoverOutline: true },
+    sites: { 'github.com': { enabled: false, evenMix: 20 } },
+  };
+  const env = await loadPopup(config, { tabUrl: 'https://sub.github.com/x' });
+  const { resolveSiteState } = require(POPUP_PATH);
+  const cfg = require(CONFIG_PATH);
+
+  const els = {
+    globalEnabled: env.getEl('globalEnabled'),
+    siteEnabled: env.getEl('siteEnabled'),
+    siteActive: env.getEl('siteActive'),
+    siteEven: env.getEl('siteEven'),
+    siteHover: env.getEl('siteHover'),
+    siteOutline: env.getEl('siteOutline'),
+    defaultEven: env.getEl('defaultEven'),
+    defaultHover: env.getEl('defaultHover'),
+    defaultOutline: env.getEl('defaultOutline'),
+  };
+
+  const state = resolveSiteState(els);
+  const shared = cfg.resolveSiteOverride(cfg.normalizeConfig(config), 'sub.github.com');
+
+  assert.equal(state.source, shared.exact ? 'exact' : 'inherited');
+  assert.equal(state.host, shared.host);
+  assert.equal(state.enabled, shared.override.enabled !== false);
+  assert.equal(
+    Number(env.getEl('siteEven').value),
+    cfg.normalizeSiteOverride(shared.override).evenMix,
+  );
+  assert.equal(
+    env.getEl('previewStatus').textContent.includes('github.com'),
+    true,
+    'the inherited source domain must be named',
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1605,7 +1997,7 @@ test('populateForm reflects a host override and the unavailable state', async ()
   populateForm(els, { globalEnabled: true, default: { evenMix: 8, hoverMix: 16, hoverOutline: true }, sites: { 'github.com': { enabled: true, evenMix: 20 } } }, 'github.com');
   assert.equal(els.siteEnabled.checked, true);
   assert.equal(els.siteEven.value, '20');
-  assert.equal(els.siteLabel.textContent, 'Current host: github.com');
+  assert.equal(els.siteLabel.textContent, 'Current host: github.com (exact override)');
 
   populateForm(els, { globalEnabled: true, default: { evenMix: 8, hoverMix: 16, hoverOutline: true }, sites: {} }, '');
   assert.equal(els.siteEnabled.checked, false);
