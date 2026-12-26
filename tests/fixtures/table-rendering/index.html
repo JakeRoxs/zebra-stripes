@@ -1,0 +1,1033 @@
+<!doctype html>
+<html lang="en" data-zs-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zebra Stripes — table rendering fixture</title>
+<link rel="stylesheet" href="../../../content.css">
+<style>
+/*
+ * Fixture chrome only. Nothing here is part of the extension; it exists so the
+ * fourteen example tables can be read and compared. The extension's own
+ * styling comes from the linked content.css, which is the file under test.
+ */
+:root {
+  --fixture-bg: #f6f8fa;
+  --fixture-fg: #1f2328;
+  --fixture-muted: #59636e;
+  --fixture-border: #d1d9e0;
+  --fixture-card: #ffffff;
+  --fixture-accent: #0969da;
+}
+:root[data-zs-theme="light"] {
+  --color-canvas-default: #ffffff;
+  --color-fg-default: #1f2328;
+}
+/* Single dark-root rule for both fixture chrome and the extension's theme vars. */
+:root[data-zs-theme="dark"] {
+  --fixture-bg: #0d1117;
+  --fixture-fg: #e6edf3;
+  --fixture-muted: #9198a1;
+  --fixture-border: #3d444d;
+  --fixture-card: #151b23;
+  --fixture-accent: #4493f8;
+  /* Theme variables the extension reads (GitHub-style names, with fallbacks). */
+  --color-canvas-default: #0d1117;
+  --color-fg-default: #e6edf3;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 0 1.25rem 4rem;
+  background: var(--fixture-bg);
+  color: var(--fixture-fg);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: var(--fixture-accent); }
+header.fixture-bar {
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: 1.5rem 0 1rem;
+}
+header.fixture-bar h1 { font-size: 1.35rem; margin: 0 0 .25rem; }
+header.fixture-bar p { margin: 0; color: var(--fixture-muted); }
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  align-items: center;
+  margin-top: 1rem;
+  padding: .85rem 1rem;
+  border: 1px solid var(--fixture-border);
+  border-radius: 8px;
+  background: var(--fixture-card);
+}
+.controls label { display: flex; align-items: center; gap: .5rem; font-size: .875rem; }
+.controls output { font-variant-numeric: tabular-nums; min-width: 3ch; }
+main {
+  max-width: 62rem;
+  margin: 0 auto;
+}
+/* Fixture chrome for the secondary role=main landmark and the outside-landmark
+   area. Layout only; the extension's eligibility comes from the landmark
+   semantics, not these classes. */
+.landmark-wrap, .outside-wrap { max-width: 62rem; margin: 1.5rem auto 0; }
+.landmark-title { font-size: 1rem; margin: 0 0 .35rem; }
+.landmark-note { margin: 0 0 .85rem; color: var(--fixture-muted); font-size: .875rem; }
+.example {
+  margin: 1.5rem 0;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--fixture-border);
+  border-radius: 8px;
+  background: var(--fixture-card);
+}
+.example > h2 { font-size: 1rem; margin: 0 0 .15rem; }
+.example > p.note { margin: 0 0 .85rem; color: var(--fixture-muted); font-size: .875rem; }
+.example > p.expect {
+  margin: .85rem 0 0;
+  padding-top: .75rem;
+  border-top: 1px dashed var(--fixture-border);
+  font-size: .875rem;
+}
+.example > p.expect strong { color: var(--fixture-accent); }
+table { border-collapse: collapse; width: 100%; font-size: .875rem; }
+caption { text-align: left; padding-bottom: .5rem; color: var(--fixture-muted); font-size: .8125rem; }
+th, td { padding: .45rem .6rem; text-align: left; border-bottom: 1px solid var(--fixture-border); }
+thead th { background: var(--fixture-card); font-weight: 600; }
+.scroll { max-height: 14rem; overflow-y: auto; border: 1px solid var(--fixture-border); border-radius: 6px; }
+.scroll thead th { position: sticky; top: 0; z-index: 1; box-shadow: 0 1px 0 var(--fixture-border); }
+
+/* Site-owned styles. The extension must not clobber these; see the notes.
+   Example 4's native striping is an explicit two-color alternation in both
+   themes so the todo 008 detector has an unambiguous signal to sample. */
+.site-zebra tbody tr:nth-child(odd) { background: #ffffff; }
+.site-zebra tbody tr:nth-child(even) { background: #eaeff5; }
+:root[data-zs-theme="dark"] .site-zebra tbody tr:nth-child(odd) { background: #151b23; }
+:root[data-zs-theme="dark"] .site-zebra tbody tr:nth-child(even) { background: #303945; }
+.status-warning td { background: #fff8c5; color: #4d2d00; }
+.status-success td { background: #dafbe1; color: #1a7f37; }
+.status-error td { background: #ffebe9; color: #cf222e; }
+:root[data-zs-theme="dark"] .status-warning td { background: #3b2d13; color: #f2cc60; }
+:root[data-zs-theme="dark"] .status-success td { background: #12261e; color: #6fdd8b; }
+:root[data-zs-theme="dark"] .status-error td { background: #31161a; color: #ff8182; }
+.row-status-warning { background: #fff8c5; color: #4d2d00; }
+:root[data-zs-theme="dark"] .row-status-warning { background: #3b2d13; color: #f2cc60; }
+.is-selected td { background: #ddf4ff !important; color: #0550ae; }
+:root[data-zs-theme="dark"] .is-selected td { background: #121d2f !important; color: #79c0ff; }
+.grid-cell-a { background: #f6e8ff; color: #6639ba; }
+.grid-cell-b { background: #e8f5e9; color: #1b5e20; }
+:root[data-zs-theme="dark"] .grid-cell-a { background: #241b33; color: #d2a8ff; }
+:root[data-zs-theme="dark"] .grid-cell-b { background: #1b2b1f; color: #7ee787; }
+.grid-actions { color: var(--fixture-accent); text-decoration: underline; }
+/* Custom opaque surfaces the extension cannot predict: these classes never
+   change with the page theme, so the tint polarity must follow the surface
+   color, not the theme. */
+.custom-surface-dark tbody tr { background: #1c2333; color: #e6edf3; }
+.custom-surface-light tbody tr { background: #f4f7fb; color: #1f2328; }
+/* Uniform rows: identical background on every row, so the todo 008 detector
+   finds no alternating signal and leaves the table to the extension. */
+.uniform-rows tbody tr { background: #eef2f7; color: #1f2328; }
+:root[data-zs-theme="dark"] .uniform-rows tbody tr { background: #1c2333; color: #e6edf3; }
+/* Parent panels carrying the opaque surface; the tables inside have fully
+   transparent rows. The sampler walks ancestors to find these. Fixed across
+   themes, like the row-level custom surfaces. */
+.panel-dark { background: #10141c; padding: .6rem; border-radius: 6px; }
+.panel-light { background: #eef2f7; padding: .6rem; border-radius: 6px; }
+[hidden] { display: none !important; }
+.row-hidden { display: none !important; }
+/* Parity demo chrome (fixture only). */
+.parity-controls {
+  display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: center;
+  margin-top: .75rem; padding: .6rem .75rem;
+  border: 1px solid var(--fixture-border); border-radius: 6px;
+  background: var(--fixture-card); font-size: .8125rem;
+}
+.parity-controls label { display: flex; align-items: center; gap: .4rem; }
+.parity-controls button {
+  font: inherit; padding: .25rem .6rem;
+  border: 1px solid var(--fixture-border); border-radius: 4px;
+  background: var(--fixture-card); color: var(--fixture-fg); cursor: pointer;
+}
+</style>
+</head>
+<body>
+
+<header class="fixture-bar">
+  <h1>Zebra Stripes — table rendering fixture</h1>
+  <p>
+    Local rendering harness for <code>content.css</code>. Open this file directly in
+    Chrome or Firefox; no server, build step, or extension install is required.
+    See <a href="../../../docs/table-rendering-fixture.md">docs/table-rendering-fixture.md</a>
+    for expected results.
+  </p>
+  <div class="controls">
+    <label>
+      Theme
+      <select id="theme">
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+    <label>
+      Even row variation
+      <input type="range" id="evenMix" min="0" max="30" value="8">
+      <output id="evenMixOut">8%</output>
+    </label>
+    <label>
+      Hover variation
+      <input type="range" id="hoverMix" min="0" max="40" value="16">
+      <output id="hoverMixOut">16%</output>
+    </label>
+    <label><input type="checkbox" id="hoverOutline" checked> Hover row outline</label>
+    <label><input type="checkbox" id="disabled"> Simulate disabled site</label>
+  </div>
+</header>
+
+<main>
+
+  <!-- 1. Ordinary -->
+  <section class="example">
+    <h2>1. Ordinary table</h2>
+    <p class="note">A plain data table with no site classes or ARIA roles. This is the baseline case and also the
+      uniform-table control for the todo 008 native stripe detector: every row resolves to the same opaque
+      surface, so the detector finds no alternating signal and leaves the table to the extension's own stripes.
+      See example 11 for an explicit uniform-background control.</p>
+    <table>
+      <caption>Deployments by region</caption>
+      <thead><tr><th scope="col">Region</th><th scope="col">Hosts</th><th scope="col">Last sync</th></tr></thead>
+      <tbody>
+        <tr><td>us-east-1</td><td>412</td><td>2 min ago</td></tr>
+        <tr><td>us-west-2</td><td>188</td><td>6 min ago</td></tr>
+        <tr><td>eu-central-1</td><td>264</td><td>11 min ago</td></tr>
+        <tr><td>ap-southeast-2</td><td>97</td><td>19 min ago</td></tr>
+        <tr><td>sa-east-1</td><td>53</td><td>34 min ago</td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> even rows tinted by <code>--zs-even-mix</code> against the
+      page surface; odd rows keep the site's native background. Hovering any row shows the hover tint and,
+      when enabled, the hover outline. Alternation must be visible without hovering.</p>
+  </section>
+
+  <!-- 2. Filtered -->
+  <section class="example">
+    <h2>2. Filtered table</h2>
+    <p class="note">Rows 2 and 4 are hidden by a client-side filter. The visible-row parity engine assigns
+      <code>data-zs-parity</code> by <em>visible</em> position within each <code>&lt;tbody&gt;</code>, so
+      hidden rows no longer break the alternation. Each toggle below mutates a single row — the scope the
+      parity engine observes.</p>
+    <table id="filtered-table">
+      <caption>Open pull requests (filter: author = alice)</caption>
+      <thead><tr><th scope="col">PR</th><th scope="col">Title</th><th scope="col">Author</th><th scope="col">Age</th></tr></thead>
+      <tbody>
+        <tr data-fid="r1"><td>#481</td><td>Fix row outline on hover</td><td>alice</td><td>2 d</td></tr>
+        <tr data-fid="r2" hidden><td>#480</td><td>Bump dependency</td><td>bob</td><td>3 d</td></tr>
+        <tr data-fid="r3"><td>#479</td><td>Document fixture page</td><td>alice</td><td>4 d</td></tr>
+        <tr data-fid="r4" hidden><td>#478</td><td>Typo in README</td><td>carol</td><td>5 d</td></tr>
+        <tr data-fid="r5"><td>#477</td><td>Clamp hover mix</td><td>alice</td><td>6 d</td></tr>
+        <tr data-fid="r6"><td>#476</td><td>Drop unused icon</td><td>dave</td><td>8 d</td></tr>
+      </tbody>
+      <tbody>
+        <tr data-fid="g1"><td>#475</td><td>Add parity marker</td><td>alice</td><td>9 d</td></tr>
+        <tr data-fid="g2"><td>#474</td><td>Fix fixture docs</td><td>bob</td><td>10 d</td></tr>
+        <tr data-fid="g3"><td>#473</td><td>Update changelog</td><td>carol</td><td>11 d</td></tr>
+      </tbody>
+    </table>
+    <div class="parity-controls">
+      <label><input type="checkbox" id="toggle-r2" checked> Hide #480 (hidden attr)</label>
+      <label><input type="checkbox" id="toggle-r4" checked> Hide #478 (hidden attr)</label>
+      <label><input type="checkbox" id="toggle-style"> Hide #477 (inline style)</label>
+      <label><input type="checkbox" id="toggle-class"> Hide #475 (class)</label>
+      <button type="button" id="add-row">Add row</button>
+      <button type="button" id="remove-row">Remove last row</button>
+    </div>
+    <p class="expect"><strong>Expected:</strong> visible rows alternate <code>data-zs-parity</code> odd/even
+      by visible position within each <code>&lt;tbody&gt;</code>. With #480 and #478 hidden, #481 and #479 are
+      adjacent visible rows and get different parity — the pattern reads correctly. Parity resets independently
+      per <code>&lt;tbody&gt;</code>: the second group starts at odd again. Hidden rows carry no parity
+      attribute. <code>visibility:hidden</code> / <code>opacity:0</code> rows still occupy layout and are
+      counted; CSS-only state changes that do not mutate DOM attributes are unsupported.</p>
+  </section>
+
+  <!-- 3. Nested -->
+  <section class="example">
+    <h2>3. Nested tables</h2>
+    <p class="note">An inner table inside a cell of an outer table. Both must stripe independently.</p>
+    <table>
+      <caption>Service dependency map</caption>
+      <thead><tr><th scope="col">Service</th><th scope="col">Depends on</th><th scope="col">Health</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>api-gateway</td>
+          <td>
+            <table>
+              <caption>Inner table</caption>
+              <thead><tr><th scope="col">Dependency</th><th scope="col">Health</th></tr></thead>
+              <tbody>
+                <tr><td>auth</td><td>ok</td></tr>
+                <tr class="row-status-warning"><td>billing</td><td>degraded</td></tr>
+                <tr><td>search</td><td>ok</td></tr>
+              </tbody>
+            </table>
+          </td>
+          <td>healthy</td>
+        </tr>
+        <tr>
+          <td>web-frontend</td>
+          <td>
+            <table>
+              <caption>Inner table</caption>
+              <thead><tr><th scope="col">Dependency</th><th scope="col">Health</th></tr></thead>
+              <tbody>
+                <tr><td>cdn</td><td>ok</td></tr>
+                <tr><td>assets</td><td>ok</td></tr>
+              </tbody>
+            </table>
+          </td>
+          <td>healthy</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> the outer table's even rows are tinted, and so are the inner
+      tables' even rows, each against the same surface. Nested striping must not collapse into one uniform block
+      or override the outer row's tint.</p>
+  </section>
+
+  <!-- 4. Pre-striped -->
+  <section class="example">
+    <h2>4. Table with existing site striping</h2>
+    <p class="note">The site already applies its own alternating row backgrounds via <code>.site-zebra</code>.
+      The fixture JS mirrors the todo 008 per-<code>&lt;tbody&gt;</code> native stripe detector: it samples at
+      most 8 visible owned rows, requires at least 4 samples and at least 2 per parity, and marks the
+      <code>&lt;tbody&gt;</code> with <code>data-zs-native-stripes="true"</code> only when the modal odd and
+      even backgrounds differ by at least 16 in any RGB channel and no more than one row is an outlier.</p>
+    <table class="site-zebra">
+      <caption>Monthly spend</caption>
+      <thead><tr><th scope="col">Month</th><th scope="col">Amount</th><th scope="col">Change</th></tr></thead>
+      <tbody>
+        <tr><td>January</td><td>$12,400</td><td>+2.1%</td></tr>
+        <tr><td>February</td><td>$11,980</td><td>-3.4%</td></tr>
+        <tr><td>March</td><td>$13,250</td><td>+10.6%</td></tr>
+        <tr><td>April</td><td>$12,700</td><td>-4.2%</td></tr>
+        <tr><td>May</td><td>$14,020</td><td>+10.4%</td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> the detector marks this <code>&lt;tbody&gt;</code> and the
+      extension suppresses its base stripe tint here, so the site's own alternating backgrounds survive intact
+      in both themes. Hover tint and the hover outline still apply via <code>data-zs-parity</code>. This is the
+      Agendo todo 008 fix; the double-tone this used to produce is gone.</p>
+  </section>
+
+  <!-- 5. Sticky header -->
+  <section class="example">
+    <h2>5. Sticky header</h2>
+    <p class="note">A scrollable table whose <code>thead</code> stays pinned. Only body rows are styled.</p>
+    <div class="scroll">
+      <table>
+        <caption>Build history (scroll to test)</caption>
+        <thead><tr><th scope="col">Build</th><th scope="col">Commit</th><th scope="col">Result</th><th scope="col">Duration</th></tr></thead>
+        <tbody>
+          <tr><td>1041</td><td>3b8b635</td><td>passed</td><td>4m 12s</td></tr>
+          <tr><td>1040</td><td>4adcea3</td><td>passed</td><td>3m 58s</td></tr>
+          <tr><td>1039</td><td>ebc4a9b</td><td>failed</td><td>1m 04s</td></tr>
+          <tr><td>1038</td><td>f252277</td><td>passed</td><td>4m 30s</td></tr>
+          <tr><td>1037</td><td>7246420</td><td>passed</td><td>4m 02s</td></tr>
+          <tr><td>1036</td><td>5a770de</td><td>passed</td><td>3m 47s</td></tr>
+          <tr><td>1035</td><td>5bb6050</td><td>failed</td><td>2m 11s</td></tr>
+          <tr><td>1034</td><td>18496c7</td><td>passed</td><td>4m 19s</td></tr>
+          <tr><td>1033</td><td>9c1d2aa</td><td>passed</td><td>4m 05s</td></tr>
+          <tr><td>1032</td><td>b77e410</td><td>passed</td><td>3m 52s</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="expect"><strong>Expected:</strong> the sticky header keeps its own opaque background and does not
+      pick up row tinting or the hover outline. Body rows stripe normally as they scroll beneath it. A translucent
+      or tinted header that lets rows show through is a defect.</p>
+  </section>
+
+  <!-- 6. Status colored -->
+  <section class="example">
+    <h2>6. Status-colored rows</h2>
+    <p class="note">Warning, success, and error cues are cell backgrounds. The nested table above also has a
+      warning color set on an entire row, so both semantic color mechanisms are represented.</p>
+    <table>
+      <caption>Incident queue</caption>
+      <thead><tr><th scope="col">ID</th><th scope="col">Summary</th><th scope="col">Severity</th><th scope="col">Owner</th></tr></thead>
+      <tbody>
+        <tr class="status-error"><td>INC-91</td><td>Checkout 5xx spike</td><td>Sev 1</td><td>alice</td></tr>
+        <tr class="status-warning"><td>INC-90</td><td>Elevated p99 latency</td><td>Sev 2</td><td>bob</td></tr>
+        <tr class="status-success"><td>INC-89</td><td>Disk pressure resolved</td><td>Sev 4</td><td>carol</td></tr>
+        <tr><td>INC-88</td><td>Scheduled maintenance</td><td>Sev 5</td><td>dave</td></tr>
+        <tr class="status-warning"><td>INC-87</td><td>Stale cache entries</td><td>Sev 3</td><td>erin</td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> severity colors stay legible at rest and on hover, in both
+      themes. Cell backgrounds remain visible above the translucent row tint; a row-level warning background
+      keeps its color under the tint, including in the nested table above.</p>
+  </section>
+
+  <!-- 7. Selected -->
+  <section class="example">
+    <h2>7. Selected row</h2>
+    <p class="note">One row carries an explicit selection state via <code>aria-selected</code>.</p>
+    <table>
+      <caption>Select a row to compare</caption>
+      <thead><tr><th scope="col">Account</th><th scope="col">Plan</th><th scope="col">MRR</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        <tr><td>acme-corp</td><td>Enterprise</td><td>$48,000</td><td>active</td></tr>
+        <tr class="is-selected" aria-selected="true"><td>globex</td><td>Business</td><td>$12,500</td><td>active</td></tr>
+        <tr><td>initech</td><td>Business</td><td>$9,800</td><td>past due</td></tr>
+        <tr><td>umbrella</td><td>Starter</td><td>$1,200</td><td>active</td></tr>
+        <tr><td>soylent</td><td>Enterprise</td><td>$61,000</td><td>active</td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> the selection cue remains distinguishable from the stripe tint on
+      rest and on hover, in both themes. If the stripe tint and the selection background are the same hue, the
+      selection is lost. Hover must not erase the selection.</p>
+  </section>
+
+  <!-- 8. Interactive grid -->
+  <section class="example">
+    <h2>8. Interactive ARIA grid</h2>
+    <p class="note">An interactive grid with per-cell semantic colors. Every table-row selector in
+      <code>content.css</code> must exclude <code>role="grid"</code>.</p>
+    <table role="grid" aria-label="Contribution activity">
+      <thead><tr><th scope="col">Day</th><th scope="col">Commits</th><th scope="col">Reviews</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        <tr><td>Mon</td><td class="grid-cell-a">12</td><td class="grid-cell-b">3</td><td><a class="grid-actions" href="#grid">Edit</a></td></tr>
+        <tr><td>Tue</td><td class="grid-cell-b">7</td><td class="grid-cell-a">5</td><td><a class="grid-actions" href="#grid">Edit</a></td></tr>
+        <tr><td>Wed</td><td class="grid-cell-a">0</td><td class="grid-cell-b">1</td><td><a class="grid-actions" href="#grid">Edit</a></td></tr>
+        <tr><td>Thu</td><td class="grid-cell-b">19</td><td class="grid-cell-a">2</td><td><a class="grid-actions" href="#grid">Edit</a></td></tr>
+        <tr><td>Fri</td><td class="grid-cell-a">4</td><td class="grid-cell-b">8</td><td><a class="grid-actions" href="#grid">Edit</a></td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> completely untouched by the extension — no row tint, no hover
+      tint, no hover outline. The site's own per-cell colors and layout render exactly as authored. Any striping
+      here is a selector regression; <code>tests/content-css.test.js</code> guards this in text form, and this
+      example is the visual check.</p>
+  </section>
+
+  <!-- 9. Custom surfaces -->
+  <section class="example">
+    <h2>9. Custom surface tables</h2>
+    <p class="note">Two tables whose rows carry opaque custom background colors the extension does not
+      know. The fixture JS mirrors the todo 006 sampler: it reads each table's first owned row's computed
+      background and writes <code>--zs-tint</code> with the polarity that contrasts with the surface —
+      not with the page theme.</p>
+    <table class="custom-surface-dark">
+      <caption>Dark custom surface on a light page</caption>
+      <thead><tr><th scope="col">Panel</th><th scope="col">Region</th><th scope="col">Uptime</th></tr></thead>
+      <tbody>
+        <tr><td>payments</td><td>eu-west-1</td><td>99.99%</td></tr>
+        <tr><td>search</td><td>us-east-2</td><td>99.95%</td></tr>
+        <tr><td>auth</td><td>ap-south-1</td><td>99.98%</td></tr>
+      </tbody>
+    </table>
+    <table class="custom-surface-light">
+      <caption>Light custom surface on a dark page</caption>
+      <thead><tr><th scope="col">Panel</th><th scope="col">Region</th><th scope="col">Uptime</th></tr></thead>
+      <tbody>
+        <tr><td>checkout</td><td>us-west-1</td><td>99.97%</td></tr>
+        <tr><td>catalog</td><td>eu-central-1</td><td>99.99%</td></tr>
+        <tr><td>notify</td><td>sa-east-1</td><td>99.92%</td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> the dark-surface table gets a <strong>white</strong> tint and
+      the light-surface table a <strong>black</strong> tint in <em>both</em> themes — the polarity follows the
+      sampled surface color, never the page theme. Toggle the theme and watch the tint stay put; only the page
+      chrome changes. Tables with fully transparent rows keep the CSS fallback
+      <code>var(--zs-text)</code> instead.</p>
+  </section>
+
+  <!-- 10. Parent panel surfaces -->
+  <section class="example">
+    <h2>10. Parent panel surfaces</h2>
+    <p class="note">The table rows are fully transparent; the opaque surface lives on a parent panel the
+      extension does not know. The mirrored sampler walks each owned row up through its ancestors to the
+      nearest opaque computed background — the panel, not the page body.</p>
+    <div class="panel-dark">
+      <table>
+        <caption>Dark parent panel, transparent rows</caption>
+        <thead><tr><th scope="col">Panel</th><th scope="col">Region</th><th scope="col">Uptime</th></tr></thead>
+        <tbody>
+          <tr><td>metrics</td><td>eu-west-1</td><td>99.99%</td></tr>
+          <tr><td>logging</td><td>us-east-2</td><td>99.94%</td></tr>
+          <tr><td>secrets</td><td>ap-south-1</td><td>99.98%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="panel-light">
+      <table>
+        <caption>Light parent panel, transparent rows</caption>
+        <thead><tr><th scope="col">Panel</th><th scope="col">Region</th><th scope="col">Uptime</th></tr></thead>
+        <tbody>
+          <tr><td>billing</td><td>us-west-1</td><td>99.97%</td></tr>
+          <tr><td>inventory</td><td>eu-central-1</td><td>99.99%</td></tr>
+          <tr><td>support</td><td>sa-east-1</td><td>99.91%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="expect"><strong>Expected:</strong> the dark-panel table gets a <strong>white</strong> tint and the
+      light-panel table a <strong>black</strong> tint in <em>both</em> themes. The opaque background is on the
+      parent <code>&lt;div&gt;</code>, not the rows; the sampler must find it by walking ancestors, and the
+      page theme must not change the polarity.</p>
+  </section>
+
+  <!-- 11. Uniform table control -->
+  <section class="example">
+    <h2>11. Uniform table (control)</h2>
+    <p class="note">Every row carries the same opaque background, so there is no alternating signal for the
+      todo 008 detector to find. This is the control that proves native-stripe detection is not over-triggering:
+      a table the site did not stripe must still be striped by the extension.</p>
+    <table class="uniform-rows">
+      <caption>Uniform row backgrounds</caption>
+      <thead><tr><th scope="col">Region</th><th scope="col">Hosts</th><th scope="col">Last sync</th></tr></thead>
+      <tbody>
+        <tr><td>us-east-1</td><td>412</td><td>2 min ago</td></tr>
+        <tr><td>us-west-2</td><td>188</td><td>6 min ago</td></tr>
+        <tr><td>eu-central-1</td><td>264</td><td>11 min ago</td></tr>
+        <tr><td>ap-southeast-2</td><td>97</td><td>19 min ago</td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> no <code>data-zs-native-stripes</code> marker on this
+      <code>&lt;tbody&gt;</code>; the extension's base stripe tint applies to even rows as normal. Compare with
+      example 4, which <em>is</em> marked and keeps its site colors.</p>
+  </section>
+
+</main>
+
+<!--
+  SonarLint Web:S6819 ("prefer tag over ARIA role") flags this div because a
+  native <main> already exists above. That is the point: this landmark exists
+  only to prove the extension's eligible-table selector covers the accessible
+  [role="main"] form as well as the native <main> form. The
+  landmark must stay a separate, non-nested div, so the rule cannot be fixed
+  without changing the fixture's purpose.
+-->
+<!-- //NOSONAR --><div class="landmark-wrap" role="main" aria-label="Secondary content landmark">
+
+  <!-- 12. role=main landmark positive -->
+  <section class="example">
+    <h2>12. Table inside a role="main" landmark</h2>
+    <p class="note">A plain data table inside an accessible <code>[role="main"]</code> landmark that is
+      <em>not</em> nested inside the native <code>&lt;main&gt;</code> above. The extension's eligible-table
+      selector covers descendant tables under either landmark form, so this table must receive the same parity
+      markers and tint as the tables above.</p>
+    <table>
+      <caption>Quarterly revenue by segment</caption>
+      <thead><tr><th scope="col">Segment</th><th scope="col">Revenue</th><th scope="col">QoQ change</th></tr></thead>
+      <tbody>
+        <tr><td>Cloud services</td><td>$142M</td><td>+6.2%</td></tr>
+        <tr><td>Devices</td><td>$98M</td><td>-1.4%</td></tr>
+        <tr><td>Advertising</td><td>$61M</td><td>+2.8%</td></tr>
+        <tr><td>Support contracts</td><td>$23M</td><td>+0.9%</td></tr>
+        <tr><td>Licensing</td><td>$17M</td><td>-0.3%</td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> visible rows alternate <code>data-zs-parity</code> odd/even and
+      even rows are tinted, exactly like the tables inside the native <code>&lt;main&gt;</code>. If this table
+      shows no markers, the landmark selector missed the accessible form.</p>
+  </section>
+
+  <!-- 13. Grid inside role=main (excluded) -->
+  <section class="example">
+    <h2>13. Interactive ARIA grid inside role="main"</h2>
+    <p class="note">An interactive grid placed inside the same <code>[role="main"]</code> landmark. Landmark
+      eligibility does not override the grid exclusion: the eligible-table selector excludes
+      <code>table[role="grid"]</code> under either landmark form, so this table must remain completely
+      untouched.</p>
+    <table role="grid" aria-label="Service health by region">
+      <thead><tr><th scope="col">Region</th><th scope="col">Latency p99</th><th scope="col">Error rate</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        <tr><td>us-east-1</td><td class="grid-cell-b">41 ms</td><td class="grid-cell-a">0.02%</td><td><a class="grid-actions" href="#grid">Details</a></td></tr>
+        <tr><td>eu-west-1</td><td class="grid-cell-a">87 ms</td><td class="grid-cell-b">0.11%</td><td><a class="grid-actions" href="#grid">Details</a></td></tr>
+        <tr><td>ap-south-1</td><td class="grid-cell-b">52 ms</td><td class="grid-cell-a">0.04%</td><td><a class="grid-actions" href="#grid">Details</a></td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> no row tint, no hover tint, no outline, and no
+      <code>data-zs-parity</code> marker — the site's own per-cell colors render exactly as authored. This is
+      the negative case proving that landmark eligibility does not pull grids back in.</p>
+  </section>
+
+</div>
+
+<div class="outside-wrap">
+  <h2 class="landmark-title">Outside both landmarks</h2>
+  <p class="landmark-note">Tables outside the native <code>&lt;main&gt;</code> and outside any
+    <code>[role="main"]</code> landmark remain untouched by the extension entirely.</p>
+
+  <!-- 14. Layout table outside landmarks (excluded) -->
+  <section class="example">
+    <h2>14. Layout table outside the landmarks</h2>
+    <p class="note">A layout-style table placed in the page chrome, outside both main landmarks. The extension
+      must never touch it: no parity markers, no tint, no native-stripe marker.</p>
+    <table>
+      <caption>Site navigation</caption>
+      <thead><tr><th scope="col">Section</th><th scope="col">Link</th></tr></thead>
+      <tbody>
+        <tr><td>Docs</td><td>/docs</td></tr>
+        <tr><td>Blog</td><td>/blog</td></tr>
+        <tr><td>Status</td><td>/status</td></tr>
+        <tr><td>Support</td><td>/support</td></tr>
+      </tbody>
+    </table>
+    <p class="expect"><strong>Expected:</strong> completely unstyled by the extension — rows keep their plain
+      authored appearance. Any parity marker or tint here means the selector scope leaked past the landmarks.</p>
+  </section>
+</div>
+
+<script>
+/*
+ * Shared helpers mirrored from content.js. The engine blocks below each mirror
+ * a separate runtime engine; they share these helpers so identical logic is
+ * defined once instead of duplicated per engine (SonarLint S4144).
+ */
+var RGB_COLOR_PATTERN = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/;
+/** A background only counts as opaque at near-full opacity (mirrors the runtime constant). */
+var OPAQUE_ALPHA = 0.95;
+
+function parseRgb(text) {
+  var m = RGB_COLOR_PATTERN.exec(String(text || ''));
+  if (!m) return null;
+  return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+}
+
+/**
+ * Effective surface of a row: the nearest opaque computed background found
+ * walking from the row up through its ancestors toward documentElement.
+ * Returns null when nothing opaque exists (CSS fallback applies).
+ */
+function resolveSurface(row) {
+  var node = row;
+  while (node) {
+    var bg = parseRgb(window.getComputedStyle(node).backgroundColor);
+    if (bg && bg.a >= OPAQUE_ALPHA) return bg;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/*
+ * Mirrors content.js applyPreset()/clearPreset() so the fixture shows what a
+ * real page looks like after the content script has run. Values are clamped
+ * the same way (evenMix 0-30, hoverMix 0-40, hoverEvenMix = max(hover, even+8)).
+ */
+(function () {
+  'use strict';
+
+  var root = document.documentElement;
+  var el = function (id) { return document.getElementById(id); };
+  var evenMix = el('evenMix');
+  var hoverMix = el('hoverMix');
+  var hoverOutline = el('hoverOutline');
+  var disabled = el('disabled');
+  var theme = el('theme');
+
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+  function apply() {
+    var even = clamp(Number(evenMix.value), 0, 30);
+    var hover = clamp(Number(hoverMix.value), 0, 40);
+    var hoverEven = clamp(Math.max(hover, even + 8), 0, 40);
+    var outlineOn = hoverOutline.checked;
+
+    el('evenMixOut').textContent = even + '%';
+    el('hoverMixOut').textContent = hover + '%';
+
+    if (disabled.checked) {
+      root.dataset.zsDisabled = 'true';
+      ['--zs-even-mix', '--zs-hover-mix', '--zs-hover-even-mix'].forEach(function (k) {
+        root.style.setProperty(k, '0%');
+      });
+      ['--zs-even-alpha', '--zs-hover-alpha', '--zs-hover-even-alpha'].forEach(function (k) {
+        root.style.setProperty(k, '0');
+      });
+      ['--zs-outline-alpha-odd', '--zs-outline-alpha-even'].forEach(function (k) {
+        root.style.setProperty(k, '0');
+      });
+      ['--zs-outline-mix-odd', '--zs-outline-mix-even'].forEach(function (k) {
+        root.style.setProperty(k, '0%');
+      });
+      return;
+    }
+
+    delete root.dataset.zsDisabled;
+    root.style.setProperty('--zs-even-mix', even + '%');
+    root.style.setProperty('--zs-hover-mix', hover + '%');
+    root.style.setProperty('--zs-hover-even-mix', hoverEven + '%');
+    root.style.setProperty('--zs-even-alpha', (even / 100).toFixed(2));
+    root.style.setProperty('--zs-hover-alpha', (hover / 100).toFixed(2));
+    root.style.setProperty('--zs-hover-even-alpha', (hoverEven / 100).toFixed(2));
+    root.style.setProperty('--zs-outline-alpha-odd', outlineOn ? '0.28' : '0');
+    root.style.setProperty('--zs-outline-alpha-even', outlineOn ? '0.32' : '0');
+    root.style.setProperty('--zs-outline-mix-odd', outlineOn ? '22%' : '0%');
+    root.style.setProperty('--zs-outline-mix-even', outlineOn ? '26%' : '0%');
+  }
+
+  theme.addEventListener('change', function () {
+    root.dataset.zsTheme = theme.value;
+    apply();
+  });
+  [evenMix, hoverMix, hoverOutline, disabled].forEach(function (input) {
+    input.addEventListener('input', apply);
+    input.addEventListener('change', apply);
+  });
+  apply();
+})();
+
+/*
+ * Mirror of content.js todo 006 refreshSurfaceTints(). Same scoped selector
+ * (native <main> and [role="main"] landmark tables, role="grid" excluded),
+ * owned-row query, opacity threshold, WCAG luminance math, and polarity rules;
+ * the fixture re-samples directly on theme change instead of observing DOM
+ * mutations. For each owned row the sampler walks up through ancestors to the
+ * nearest opaque computed background (the effective surface), so custom panels
+ * with opaque parent containers and transparent rows are sampled correctly.
+ * Tables whose owned rows resolve no opaque surface anywhere keep the CSS
+ * fallback var(--zs-tint, var(--zs-text)).
+ */
+(function () {
+  'use strict';
+
+  var SURFACE_SELECTOR = 'main table:not([role="grid"]), [role="main"] table:not([role="grid"])';
+  var OWNED_ROWS_SELECTOR = ':scope > tbody > tr';
+
+  var root = document.documentElement;
+  var disabled = document.getElementById('disabled');
+
+  /** sRGB channel linearization for the WCAG relative luminance formula. */
+  function linearize(c) {
+    var v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  }
+
+  function luminance(color) {
+    return 0.2126 * linearize(color.r) + 0.7152 * linearize(color.g) + 0.0722 * linearize(color.b);
+  }
+
+  function tintForLuminance(lum) {
+    return lum < 0.5 ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)';
+  }
+
+  /** Owned rows of a table; descendant-query fallback when :scope is unsupported. */
+  function ownedRows(table) {
+    try {
+      return table.querySelectorAll(OWNED_ROWS_SELECTOR);
+    } catch {
+      return table.querySelectorAll('tbody tr');
+    }
+  }
+
+  /** First owned row that resolves an opaque surface; null when none do. */
+  function sampleTableTint(table, rows) {
+    for (const row of rows) {
+      if (row.closest('table') !== table) continue; // skip nested-table rows
+      const bg = resolveSurface(row);
+      if (!bg) continue; // no opaque surface anywhere: CSS fallback
+      return tintForLuminance(luminance(bg));
+    }
+    return null;
+  }
+
+  function applyTint(table, tint) {
+    if (tint) table.style.setProperty('--zs-tint', tint);
+    else table.style.removeProperty('--zs-tint');
+  }
+
+  function refreshSurfaceTints() {
+    if (root.dataset.zsDisabled === 'true') return; // disabled pages never sample
+    const tables = document.querySelectorAll(SURFACE_SELECTOR);
+    if (tables.length === 0) return;
+    for (const table of tables) {
+      applyTint(table, sampleTableTint(table, ownedRows(table)));
+    }
+  }
+
+  function clearSurfaceTints() {
+    const tables = document.querySelectorAll(SURFACE_SELECTOR);
+    for (const table of tables) {
+      table.style.removeProperty('--zs-tint');
+    }
+  }
+
+  // The fixture's apply() is the mirror of content.js applyPreset()/clearPreset():
+  // it fires on every control change, including the theme select and the disabled
+  // checkbox, so tint resampling happens exactly where the runtime would observe
+  // a theme mutation.
+  var controls = document.querySelector('.controls');
+  if (controls) {
+    controls.addEventListener('change', function () {
+      if (disabled.checked) clearSurfaceTints();
+      else refreshSurfaceTints();
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', refreshSurfaceTints);
+  refreshSurfaceTints();
+})();
+
+/*
+ * Mirrors content.js todo 008 native zebra detection. Per-<tbody> detector
+ * runs on tables under either landmark form (native <main> or [role="main"]),
+ * samples at most 8 visible owned rows using the nearest opaque effective
+ * background, requires >=4 samples and >=2 per parity, and marks the tbody
+ * with data-zs-native-stripes="true" only when the modal odd and even colors
+ * differ by max RGB channel >=16 with <=1 outlier.
+ *
+ * The extension paints its tint as a background-image, so computed
+ * backgroundColor is the site's own color and is not self-contaminated.
+ * Detection runs on registration, row mutations and coalesced theme updates;
+ * there is no per-cell polling.
+ */
+(function () {
+  'use strict';
+
+  var NATIVE_SELECTOR = 'main table:not([role="grid"]), [role="main"] table:not([role="grid"])';
+  var MAX_SAMPLED_ROWS = 8;
+  var MIN_SAMPLES = 4;
+  var MIN_PER_PARITY = 2;
+  var MIN_COLOR_DELTA = 16;
+  var MAX_OUTLIERS = 1;
+
+  var root = document.documentElement;
+  var controls = document.querySelector('.controls');
+
+  /** Marks a tbody as natively striped via the dataset API (data-zs-native-stripes). */
+  function setMarker(tbody, marked) {
+    if (marked) tbody.dataset.zsNativeStripes = 'true';
+    else delete tbody.dataset.zsNativeStripes;
+  }
+
+  function clearNativeStripes() {
+    for (var table of document.querySelectorAll(NATIVE_SELECTOR)) {
+      for (var tbody of table.querySelectorAll(':scope > tbody')) {
+        setMarker(tbody, false);
+      }
+    }
+  }
+
+  /** Visible owned rows of a tbody, capped at MAX_SAMPLED_ROWS. */
+  function visibleOwnedRows(tbody, table) {
+    var out = [];
+    for (var row of tbody.querySelectorAll(':scope > tr')) {
+      if (row.closest('table') !== table) continue; // skip nested-table rows
+      if (window.getComputedStyle(row).display === 'none') continue;
+      out.push(row);
+      if (out.length >= MAX_SAMPLED_ROWS) break;
+    }
+    return out;
+  }
+
+  /** Modal RGB triple of a list of colors; null when the list is empty. */
+  function modalColor(colors) {
+    if (!colors.length) return null;
+    var counts = new Map();
+    for (var c of colors) {
+      var key = c.r + ',' + c.g + ',' + c.b;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    var best = null;
+    var bestCount = -1;
+    for (var [modalKey, count] of counts) {
+      if (count > bestCount) { bestCount = count; best = modalKey; }
+    }
+    var parts = best.split(',').map(Number);
+    return { r: parts[0], g: parts[1], b: parts[2] };
+  }
+
+  function maxChannelDelta(a, b) {
+    return Math.max(Math.abs(a.r - b.r), Math.abs(a.g - b.g), Math.abs(a.b - b.b));
+  }
+
+  /**
+   * True when the sampled rows show a clear two-color alternation:
+   *   >= MIN_SAMPLES total, >= MIN_PER_PARITY per parity group,
+   *   modal odd vs modal even differ by >= MIN_COLOR_DELTA,
+   *   <= MAX_OUTLIERS rows disagreeing with their group's modal color.
+   */
+  function isNativeStriped(rows) {
+    var odd = [];
+    var even = [];
+    for (var i = 0; i < rows.length; i++) {
+      var color = rows[i]._zsSurface;
+      if (!color) continue;
+      (i % 2 === 0 ? odd : even).push(color);
+    }
+    var samples = odd.length + even.length;
+    if (samples < MIN_SAMPLES) return false;
+    if (odd.length < MIN_PER_PARITY || even.length < MIN_PER_PARITY) return false;
+    var oddModal = modalColor(odd);
+    var evenModal = modalColor(even);
+    if (!oddModal || !evenModal) return false;
+    if (maxChannelDelta(oddModal, evenModal) < MIN_COLOR_DELTA) return false;
+    var outliers = 0;
+    for (var c of odd) { if (maxChannelDelta(c, oddModal) > 0) outliers++; }
+    for (var e of even) { if (maxChannelDelta(e, evenModal) > 0) outliers++; }
+    return outliers <= MAX_OUTLIERS;
+  }
+
+  function scanTable(table) {
+    for (var tbody of table.querySelectorAll(':scope > tbody')) {
+      var rows = visibleOwnedRows(tbody, table);
+      for (var row of rows) row._zsSurface = resolveSurface(row);
+      setMarker(tbody, isNativeStriped(rows));
+    }
+  }
+
+  function refreshNativeStripes() {
+    if (root.dataset.zsDisabled === 'true') { clearNativeStripes(); return; }
+    for (var table of document.querySelectorAll(NATIVE_SELECTOR)) scanTable(table);
+  }
+
+  // Coalesced theme/control refresh, mirroring the runtime's coalesced updates.
+  if (controls) {
+    controls.addEventListener('change', function () { refreshNativeStripes(); });
+  }
+
+  // Row mutations: added or removed rows change the sample set.
+  var observer = new MutationObserver(function (records) {
+    var touched = new Set();
+    for (var record of records) {
+      var changedTable = record.target.closest('table');
+      if (changedTable) touched.add(changedTable);
+    }
+    if (touched.size === 0) return;
+    for (var table of touched) scanTable(table);
+  });
+
+  for (var table of document.querySelectorAll(NATIVE_SELECTOR)) {
+    observer.observe(table, { childList: true, subtree: true });
+  }
+
+  document.addEventListener('DOMContentLoaded', refreshNativeStripes);
+  refreshNativeStripes();
+})();
+
+/*
+ * Mirror of content.js todo 007 visible-row parity engine. Eligible tables
+ * (descendant tables under a native <main> or a [role="main"] landmark,
+ * excluding role="grid") receive data-zs-parity="odd"|"even" only when
+ * computed display !== "none". Parity resets independently per tbody. Hidden
+ * rows carry no parity attribute. visibility:hidden / opacity:0 rows still
+ * occupy layout and are counted. CSS-only state changes that do not mutate
+ * DOM attributes are unsupported. Tables outside both landmark forms are never
+ * touched.
+ */
+(function () {
+  'use strict';
+
+  var PARITY_SELECTOR = 'main table:not([role="grid"]), [role="main"] table:not([role="grid"])';
+  var disabled = document.getElementById('disabled');
+  var controls = document.querySelector('.controls');
+
+  function ownedRows(table) {
+    try { return table.querySelectorAll(':scope > tbody > tr'); }
+    catch { return table.querySelectorAll('tbody tr'); }
+  }
+
+  function setParity(row, parity) {
+    if (parity) row.dataset.zsParity = parity;
+    else delete row.dataset.zsParity;
+  }
+
+  function clearParity() {
+    for (var table of document.querySelectorAll(PARITY_SELECTOR)) {
+      for (var row of ownedRows(table)) setParity(row, null);
+    }
+  }
+
+  /** Assigns odd/even parity to the visible owned rows of one tbody. */
+  function assignTbodyParity(tbody, table) {
+    var visibleIndex = 0;
+    for (var row of tbody.querySelectorAll(':scope > tr')) {
+      if (row.closest('table') !== table) continue;
+      if (window.getComputedStyle(row).display === 'none') {
+        setParity(row, null);
+        continue;
+      }
+      setParity(row, visibleIndex % 2 === 0 ? 'odd' : 'even');
+      visibleIndex++;
+    }
+  }
+
+  function refreshParity() {
+    if (disabled && disabled.checked) { clearParity(); return; }
+    for (var table of document.querySelectorAll(PARITY_SELECTOR)) {
+      for (var tbody of table.querySelectorAll(':scope > tbody')) {
+        assignTbodyParity(tbody, table);
+      }
+    }
+  }
+
+  // Example 2 demo controls (filtering, insertion/removal)
+  var table = document.getElementById('filtered-table');
+  var tbodies = table ? table.querySelectorAll('tbody') : [];
+
+  function rowByFid(fid) {
+    for (var tbody of tbodies) {
+      var row = tbody.querySelector('tr[data-fid="' + fid + '"]');
+      if (row) return row;
+    }
+    return null;
+  }
+
+  var toggleR2 = document.getElementById('toggle-r2');
+  var toggleR4 = document.getElementById('toggle-r4');
+  var toggleStyle = document.getElementById('toggle-style');
+  var toggleClass = document.getElementById('toggle-class');
+  var addRowBtn = document.getElementById('add-row');
+  var removeRowBtn = document.getElementById('remove-row');
+
+  function applyFilterControls() {
+    var r2 = rowByFid('r2');
+    if (r2) r2.hidden = !!(toggleR2 && toggleR2.checked);
+    var r4 = rowByFid('r4');
+    if (r4) r4.hidden = !!(toggleR4 && toggleR4.checked);
+    var r5 = rowByFid('r5');
+    if (r5) r5.style.display = (toggleStyle && toggleStyle.checked) ? 'none' : '';
+    var g1 = rowByFid('g1');
+    if (g1) g1.classList.toggle('row-hidden', !!(toggleClass && toggleClass.checked));
+  }
+
+  [toggleR2, toggleR4, toggleStyle, toggleClass].forEach(function (cb) {
+    if (!cb) return;
+    cb.addEventListener('change', function () {
+      applyFilterControls();
+      refreshParity();
+    });
+  });
+
+  if (addRowBtn) addRowBtn.addEventListener('click', function () {
+    if (!tbodies.length) return;
+    var tbody = tbodies[0];
+    var tr = document.createElement('tr');
+    tr.dataset.fid = 'new-' + tbody.rows.length;
+    tr.innerHTML = '<td>#NEW</td><td>Added row</td><td>demo</td><td>now</td>';
+    tbody.appendChild(tr);
+    refreshParity();
+  });
+
+  if (removeRowBtn) removeRowBtn.addEventListener('click', function () {
+    if (!tbodies.length) return;
+    var tbody = tbodies[0];
+    var last = tbody.querySelector('tr:last-child');
+    if (last) last.remove();
+    refreshParity();
+  });
+
+  // Refresh on any control change (disabled gate, theme, sliders)
+  if (controls) {
+    controls.addEventListener('change', function () { refreshParity(); });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    applyFilterControls();
+    refreshParity();
+  });
+  applyFilterControls();
+  refreshParity();
+})();
+</script>
+
+</body>
+</html>

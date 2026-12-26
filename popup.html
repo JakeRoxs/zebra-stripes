@@ -32,6 +32,23 @@
       </section>
 
       <section class="group">
+        <h2>Preview</h2>
+        <p id="previewStatus" class="preview-status">Preview of default settings</p>
+        <div
+          id="preview"
+          class="preview"
+          data-preview-state="active"
+          role="img"
+          aria-label="Preview of table row striping"
+        >
+          <div class="preview-row" data-parity="odd"></div>
+          <div class="preview-row" data-parity="even"></div>
+          <div class="preview-row" data-parity="odd"></div>
+          <div class="preview-row" data-parity="even"></div>
+        </div>
+      </section>
+
+      <section class="group">
         <h2>This site</h2>
         <p id="siteLabel" class="site-label">Current host: unavailable</p>
 
@@ -55,6 +72,8 @@
           <input id="siteOutline" type="checkbox" checked />
           Hover row outline
         </label>
+
+        <button id="toggleSite" type="button" class="btn">Turn on for this site</button>
 
         <button id="resetSite" type="button" class="btn secondary">Reset this site to default</button>
       </section>

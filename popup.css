@@ -10,7 +10,9 @@ body {
 }
 
 .panel {
-  width: 320px;
+  box-sizing: border-box;
+  width: 348px;
+  max-width: 100vw;
   padding: 14px;
   display: grid;
   gap: 12px;
@@ -90,6 +92,111 @@ input[type="range"] {
 
 .secondary {
   margin-top: 2px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Live preview
+ *
+ * The four rows mirror what the content script paints: even rows carry the
+ * base tint, hover adds a stronger tint plus an outline, and the outline
+ * strength differs per parity. popup.js writes the mix percentages as CSS
+ * custom properties on #preview so the preview tracks the live form state
+ * without re-rendering the DOM. When stripes are off (global toggle, or an
+ * explicitly inactive site override) the attribute zeroes every mix so the
+ * preview reads as inert rather than implying stripes are active.
+ * ------------------------------------------------------------------------- */
+
+.preview {
+  --pv-tint: CanvasText;
+  --pv-even-mix: 8%;
+  --pv-hover-mix: 16%;
+  --pv-hover-even-mix: 20%;
+  --pv-outline-mix-odd: 22%;
+  --pv-outline-mix-even: 26%;
+
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas 82%);
+  border-radius: 6px;
+  padding: 4px;
+}
+
+.preview-row {
+  height: 16px;
+  min-width: 0;
+  border-radius: 3px;
+}
+
+.preview-status {
+  margin: 0;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.preview[data-preview-state="off"] {
+  --pv-even-mix: 0%;
+  --pv-hover-mix: 0%;
+  --pv-hover-even-mix: 0%;
+  --pv-outline-mix-odd: 0%;
+  --pv-outline-mix-even: 0%;
+  opacity: 0.55;
+}
+
+/* Fallback for browsers without color-mix: a neutral gray tint keeps the
+   preview legible instead of collapsing to a plain surface. */
+.preview-row[data-parity="even"] {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.preview-row:hover {
+  background: rgba(127, 127, 127, 0.16);
+  outline: 1px solid rgba(127, 127, 127, 0.22);
+  outline-offset: -1px;
+}
+
+.preview-row[data-parity="even"]:hover {
+  background: rgba(127, 127, 127, 0.2);
+  outline-color: rgba(127, 127, 127, 0.26);
+}
+
+.preview[data-preview-state="off"] .preview-row,
+.preview[data-preview-state="off"] .preview-row:hover {
+  background: transparent;
+  outline: none;
+}
+
+@supports (background-color: color-mix(in srgb, black, white)) {
+  .preview-row[data-parity="even"] {
+    background-image: linear-gradient(
+      color-mix(in srgb, var(--pv-tint) var(--pv-even-mix), transparent),
+      color-mix(in srgb, var(--pv-tint) var(--pv-even-mix), transparent)
+    );
+  }
+
+  .preview-row:hover {
+    background-image: linear-gradient(
+      color-mix(in srgb, var(--pv-tint) var(--pv-hover-mix), transparent),
+      color-mix(in srgb, var(--pv-tint) var(--pv-hover-mix), transparent)
+    );
+    outline: 1px solid color-mix(in srgb, var(--pv-tint) var(--pv-outline-mix-odd), transparent);
+    outline-offset: -1px;
+  }
+
+  .preview-row[data-parity="even"]:hover {
+    background-image: linear-gradient(
+      color-mix(in srgb, var(--pv-tint) var(--pv-hover-even-mix), transparent),
+      color-mix(in srgb, var(--pv-tint) var(--pv-hover-even-mix), transparent)
+    );
+    outline-color: color-mix(in srgb, var(--pv-tint) var(--pv-outline-mix-even), transparent);
+  }
+
+  .preview[data-preview-state="off"] .preview-row,
+  .preview[data-preview-state="off"] .preview-row:hover {
+    background-image: none;
+    outline: none;
+  }
 }
 
 .danger {

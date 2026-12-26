@@ -10,9 +10,9 @@
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_shield)
 
 Zebra Stripes is a small browser extension that makes tables easier to read by
-adding subtle, alternating row colors to tables inside a page's `<main>`
-element. The stripes are tinted from the site's own theme colors, so they blend
-in instead of clashing with the page.
+adding subtle, alternating row colors to tables inside a page's `<main>` element
+or an accessible `[role="main"]` landmark. The stripes are tinted from the
+site's own theme colors, so they blend in instead of clashing with the page.
 
 ## Features
 
@@ -54,8 +54,9 @@ Changes apply live, without reloading the page.
 
 ## Limitations
 
-- Stripes apply only to tables inside a page's `<main>` element. Tables outside
-  `<main>` are not styled.
+- Stripes apply only to tables inside a page's `<main>` element or an accessible
+  `[role="main"]` landmark. Tables outside those landmarks and interactive
+  `role="grid"` tables are not styled.
 - The extension runs only on `http://` and `https://` pages. It does not affect
   other pages (for example `chrome://` or `file://` pages).
 
@@ -128,7 +129,8 @@ Android Firefox package installed on the device in `--firefox-apk` (for
 example, `org.mozilla.fennec_fdroid` for Fennec F-Droid). This installs a
 temporary test add-on; it is not the AMO release package.
 
-See the [maintainer release guide](docs/releasing.md).
+See the [maintainer release guide](docs/releasing.md) and the
+[table rendering fixture guide](docs/table-rendering-fixture.md).
 
 [chrome-badge]: https://img.shields.io/badge/Add%20to%20Chrome-1A73E8?style=for-the-badge&logo=googlechrome&logoColor=white
 [chrome-store]: https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc
