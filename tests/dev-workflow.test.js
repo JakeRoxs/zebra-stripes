@@ -3,15 +3,17 @@
 /**
  * Tests for scripts/dev-workflow.js.
  *
- * scripts/dev-workflow.js resolves its repository root from __dirname and
- * exports nothing, so it cannot be pointed at a fixture root directly. These
- * tests therefore exercise a byte-identical copy of the script placed in a
- * temporary `<tmp>/scripts/` directory; the copy's __dirname makes ROOT
- * resolve to the temporary fixture root. A guard test asserts the copy stays
- * identical to the repository file so silent drift is caught.
+ * Two layers of coverage:
  *
- * The only tests that spawn the real repository script are the usage-rejection
- * tests, which reach `fail()` before touching the filesystem.
+ * 1. In-process unit tests (below). `scripts/dev-workflow.js` exports
+ *    `createDevWorkflow()`, which accepts injected collaborators — root, child
+ *    process spawner, version bumper, and output streams — so every branch is
+ *    exercised directly, with no subprocess and no mutation of the real
+ *    repository.
+ * 2. CLI integration tests. These spawn a byte-identical copy of the script in
+ *    a temporary `<tmp>/scripts/` directory; the copy's __dirname makes ROOT
+ *    resolve to the fixture root. A guard test asserts the copy stays
+ *    identical to the repository file so silent drift is caught.
  *
  * No external dependencies.
  */
@@ -27,6 +29,7 @@ const { spawnSync } = require('node:child_process');
 const REPO_ROOT = path.join(__dirname, '..');
 const REPO_SCRIPT = path.join(REPO_ROOT, 'scripts', 'dev-workflow.js');
 const REPO_BUMP = path.join(REPO_ROOT, 'scripts', 'bump-version.js');
+const { createDevWorkflow, DevWorkflowError, BUMPS } = require(REPO_SCRIPT);
 
 /** Hashes of the repository scripts, captured at load for the drift guard. */
 const REPO_SCRIPT_SHA = crypto.createHash('sha256').update(fs.readFileSync(REPO_SCRIPT)).digest('hex');
@@ -143,6 +146,376 @@ function run(scriptPath, args, cwd) {
 }
 
 const USAGE = /usage: node scripts\/dev-workflow\.js <build\|verify\|bump-and-build patch\|minor\|major>/;
+
+// ---------------------------------------------------------------------------
+// In-process unit tests
+// ---------------------------------------------------------------------------
+
+/** Fake output streams that record writes instead of hitting the terminal. */
+function fakeStreams() {
+  const stdout = [];
+  const stderr = [];
+  return {
+    stdout: { write: (text) => stdout.push(String(text)) },
+    stderr: { write: (text) => stderr.push(String(text)) },
+    stdoutText: () => stdout.join(''),
+    stderrText: () => stderr.join(''),
+  };
+}
+
+/**
+ * Fake spawner that mimics the repo's scripts/build.js: it records each call
+ * and writes a dist manifest at the fixture's current source version so the
+ * verify step can pass. Override `status` or `error` to simulate a failure.
+ */
+function fakeBuildRunner(root, { status = 0, error = null } = {}) {
+  const calls = [];
+  const spawn = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    if (!error && status === 0) {
+      const target = args.includes('--target') ? args[args.indexOf('--target') + 1] : 'chrome';
+      const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+      fs.mkdirSync(path.join(root, 'dist', target), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, 'dist', target, 'manifest.json'),
+        JSON.stringify({ manifest_version: 3, name: 'Zebra Stripes', version }, null, 2) + '\n',
+      );
+    }
+    return { status, error };
+  };
+  return { spawn, calls };
+}
+
+/** Fake version bumper that records calls and returns a fixed result. */
+function fakeBumper(result) {
+  const calls = [];
+  const bumpVersion = (root, kind) => {
+    calls.push({ root, kind });
+    return result;
+  };
+  return { bumpVersion, calls };
+}
+
+/** Build a workflow bound to a fixture root and fake collaborators. */
+function workflow(root, overrides = {}) {
+  const streams = fakeStreams();
+  const deps = { root, stdout: streams.stdout, ...overrides };
+  const wf = createDevWorkflow(deps);
+  return { wf, ...deps, ...streams };
+}
+
+/** Assert the workflow failed with the expected message and exit code. */
+function assertFails(fn, message, code = 1, stream = 'stderr') {
+  assert.throws(
+    fn,
+    (error) => {
+      assert.ok(error instanceof DevWorkflowError, `expected DevWorkflowError, got ${error}`);
+      assert.match(error.message, message);
+      assert.equal(error.code, code);
+      assert.equal(error.stream, stream);
+      return true;
+    },
+  );
+}
+
+test('requiring the module does not run the CLI', () => {
+  // The require at the top of this file proves the entrypoint guard works;
+  // this test documents the intent explicitly.
+  const mod = require(REPO_SCRIPT);
+  assert.equal(typeof mod.createDevWorkflow, 'function');
+  assert.equal(typeof mod.runDevWorkflow, 'function');
+  assert.deepEqual(mod.BUMPS, BUMPS);
+});
+
+test('build builds both targets and reports the synchronized version', () => {
+  const f = makeFixture();
+  try {
+    const runner = fakeBuildRunner(f.root);
+    const { wf, stdoutText } = workflow(f.root, { spawn: runner.spawn });
+    wf.run(['build']);
+
+    assert.deepEqual(
+      runner.calls.map((c) => c.args),
+      [
+        [path.join(f.root, 'scripts', 'build.js')],
+        [path.join(f.root, 'scripts', 'build.js'), '--target', 'firefox'],
+      ],
+    );
+    for (const call of runner.calls) {
+      assert.equal(call.opts.cwd, f.root);
+      assert.equal(call.opts.stdio, 'inherit');
+    }
+    assert.match(stdoutText(), /Chrome v1\.2\.3 → dist\/chrome/);
+    assert.match(stdoutText(), /Firefox v1\.2\.3 → dist\/firefox/);
+    assert.match(stdoutText(), /All versions synchronized at v1\.2\.3/);
+    assert.match(stdoutText(), /Ready to reload the extension in your browser\./);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('build passes the target args through to the build script', () => {
+  const f = makeFixture();
+  try {
+    const runner = fakeBuildRunner(f.root);
+    const { wf } = workflow(f.root, { spawn: runner.spawn });
+    wf.run(['build']);
+    assert.deepEqual(
+      runner.calls.map((c) => c.args),
+      [
+        [path.join(f.root, 'scripts', 'build.js')],
+        [path.join(f.root, 'scripts', 'build.js'), '--target', 'firefox'],
+      ],
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('verify reads versions from the injected root, not the repository', () => {
+  const f = makeFixture();
+  try {
+    const { wf, stdoutText } = workflow(f.root);
+    wf.run(['verify']);
+    assert.match(stdoutText(), /All versions synchronized at v1\.2\.3/);
+    // Sanity: the fixture version differs from the real repository version.
+    assert.notEqual(readJson(f.root, 'package.json').version, JSON.parse(REAL_PKG_BYTES).version);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('build reports a spawn error and names the target', () => {
+  const f = makeFixture();
+  try {
+    const { wf } = workflow(f.root, {
+      spawn: () => ({ status: null, error: new Error('ENOENT') }),
+    });
+    assertFails(() => wf.run(['build']), /Chrome build could not start \(ENOENT\)/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('build reports a nonzero build exit status', () => {
+  const f = makeFixture();
+  try {
+    const { wf } = workflow(f.root, { spawn: () => ({ status: 2, error: null }) });
+    assertFails(() => wf.run(['build']), /Chrome build failed \(exit 2\)/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('build reports the firefox build failure with its label', () => {
+  const f = makeFixture();
+  try {
+    const { wf } = workflow(f.root, {
+      spawn: (cmd, args) => ({
+        status: args.includes('--target') ? 3 : 0,
+        error: null,
+      }),
+    });
+    assertFails(() => wf.run(['build']), /Firefox build failed \(exit 3\)/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('bump-and-build bumps and then builds both targets', () => {
+  const f = makeFixture();
+  try {
+    const runner = fakeBuildRunner(f.root);
+    const bumper = fakeBumper({ ok: true, problems: [], previous: FIXTURE_VERSION, next: FIXTURE_NEXT });
+    const { wf, stdoutText } = workflow(f.root, { spawn: runner.spawn, bumpVersion: bumper.bumpVersion });
+    wf.run(['bump-and-build', 'patch']);
+
+    assert.deepEqual(bumper.calls, [{ root: f.root, kind: 'patch' }]);
+    assert.match(stdoutText(), /Version bumped: 1\.2\.3 → 1\.2\.4/);
+    assert.match(stdoutText(), /All versions synchronized at v1\.2\.3/);
+    assert.match(stdoutText(), /Ready to reload the extension in your browser\./);
+    assert.equal(runner.calls.length, 2);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('bump-and-build surfaces bumper problems joined with semicolons', () => {
+  const f = makeFixture();
+  try {
+    const runner = fakeBuildRunner(f.root);
+    const bumper = fakeBumper({
+      ok: false,
+      problems: ["package.json version '1.2.3' does not match", 'manifest.json: unreadable'],
+      previous: null,
+      next: null,
+    });
+    const { wf } = workflow(f.root, { spawn: runner.spawn, bumpVersion: bumper.bumpVersion });
+    assertFails(() => wf.run(['bump-and-build', 'minor']), /does not match; manifest\.json: unreadable/);
+    assert.equal(runner.calls.length, 0, 'a failed bump must not invoke the build');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('bump-and-build accepts each supported bump kind', () => {
+  for (const kind of BUMPS) {
+    const f = makeFixture();
+    try {
+      const bumper = fakeBumper({ ok: true, problems: [], previous: '1.2.3', next: '9.9.9' });
+      const { wf } = workflow(f.root, {
+        spawn: () => ({ status: 0, error: null }),
+        bumpVersion: bumper.bumpVersion,
+      });
+      wf.run(['bump-and-build', kind]);
+      assert.deepEqual(bumper.calls, [{ root: f.root, kind }]);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test('verify fails when the source manifest is unreadable', () => {
+  const f = makeFixture();
+  try {
+    fs.rmSync(path.join(f.root, 'manifest.json'));
+    const { wf } = workflow(f.root);
+    assertFails(() => wf.run(['verify']), /manifest\.json: could not read version/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('verify fails when package.json and manifest.json disagree', () => {
+  const f = makeFixture();
+  try {
+    const pkg = readJson(f.root, 'package.json');
+    pkg.version = '9.9.9';
+    fs.writeFileSync(path.join(f.root, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
+    const { wf } = workflow(f.root);
+    assertFails(
+      () => wf.run(['verify']),
+      /source versions differ: manifest\.json=1\.2\.3, package\.json=9\.9\.9/,
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('verify fails on a missing or invalid dist manifest', () => {
+  for (const [target, content] of [
+    ['chrome', null],
+    ['firefox', '{ not json'],
+  ]) {
+    const f = makeFixture();
+    try {
+      const dir = path.join(f.root, 'dist', target);
+      if (content === null) fs.rmSync(dir, { recursive: true, force: true });
+      else fs.writeFileSync(path.join(dir, 'manifest.json'), content);
+
+      const { wf } = workflow(f.root);
+      assertFails(() => wf.run(['verify']), /missing or invalid build manifest/);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test('verify reports stale output with both source and dist versions', () => {
+  const f = makeFixture({ chrome: '1.2.2' });
+  try {
+    const { wf, stdoutText } = workflow(f.root);
+    assertFails(() => wf.run(['verify']), /Chrome output is stale: source=1\.2\.3, dist=1\.2\.2/);
+    assert.equal(stdoutText(), '', 'a failed verify must not print success lines');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('verify stops at the first failing target', () => {
+  const f = makeFixture({ chrome: '1.2.2', firefox: '1.2.1' });
+  try {
+    const { wf } = workflow(f.root);
+    assertFails(() => wf.run(['verify']), /Chrome output is stale/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('verify never writes to the fixture source files', () => {
+  const f = makeFixture({ firefox: null });
+  try {
+    const before = snapshot(f.root);
+    const { wf } = workflow(f.root);
+    assertFails(() => wf.run(['verify']), /missing or invalid build manifest/);
+    assert.deepEqual(snapshot(f.root), before, 'verify must be read-only');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('unknown or missing commands fall through to the usage message', () => {
+  const cases = [[], ['frobnicate'], ['BUILD'], ['verify', 'extra'], ['build', 'extra']];
+  for (const args of cases) {
+    const f = makeFixture();
+    try {
+      const { wf } = workflow(f.root);
+      assertFails(() => wf.run(args), USAGE);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test('bump-and-build rejects a bump kind the bumper does not accept', () => {
+  for (const args of [['bump-and-build'], ['bump-and-build', 'micro'], ['bump-and-build', 'PATCH'], ['bump-and-build', 'patch', 'extra']]) {
+    const f = makeFixture();
+    try {
+      const bumper = fakeBumper({ ok: true, problems: [], previous: FIXTURE_VERSION, next: FIXTURE_NEXT });
+      const { wf } = workflow(f.root, { bumpVersion: bumper.bumpVersion });
+      assertFails(() => wf.run(args), USAGE);
+      assert.equal(bumper.calls.length, 0, 'an invalid bump kind must not reach the bumper');
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test('failures ignore injected collaborators and always use the shared error contract', () => {
+  // `fail` is a module-level helper, so every failure path throws the same
+  // DevWorkflowError contract regardless of what was injected. A regression
+  // here would let one path report a different stream or exit code.
+  const f = makeFixture();
+  try {
+    for (const overrides of [
+      { stdout: { write() {} } },
+      { stderr: { write() {} }, stdout: { write() {} } },
+      { stdout: () => { throw new Error('unused'); } },
+    ]) {
+      const { wf } = workflow(f.root, overrides);
+      assertFails(() => wf.run(['nonsense']), USAGE, 1, 'stderr');
+    }
+    // Same contract for a path that reads injected files.
+    const { wf } = workflow(f.root);
+    assertFails(() => wf.run(['verify', 'extra']), USAGE, 1, 'stderr');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('runDevWorkflow is a thin wrapper over createDevWorkflow', () => {
+  const f = makeFixture({ firefox: null });
+  try {
+    const { runDevWorkflow } = require(REPO_SCRIPT);
+    const streams = fakeStreams();
+    assert.throws(
+      () => runDevWorkflow(['verify'], { root: f.root, stdout: streams.stdout }),
+      (error) => error instanceof DevWorkflowError,
+    );
+  } finally {
+    f.cleanup();
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Usage rejection: real repository script, invalid argv only, no fs writes

@@ -27,14 +27,41 @@ const ZSConfig = (() => {
     hoverOutline: true,
   };
 
+  /**
+   * The hover tint is never weaker than the even-row tint plus this many
+   * percentage points. popup.js mirrors the resulting floor onto the native
+   * range control's `min` so the browser clamps the thumb during a drag
+   * instead of the value snapping back once a debounced save reflects the
+   * normalized preset.
+   */
+  const HOVER_FLOOR_OFFSET = 4;
+
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
   }
 
+  // Match the popup's step="1" ranges so the content script applies the
+  // same percentage the user sees, even for fractional imports.
+  function toWholePercent(value, min, max, fallback) {
+    const numeric = Number(value ?? fallback);
+    return Number.isFinite(numeric) ? clamp(Math.round(numeric), min, max) : fallback;
+  }
+
+  /**
+   * The minimum hover tint the runtime will ever apply for a given even-row
+   * tint. Shares `toWholePercent` with normalizePreset so the popup's native
+   * range `min` can never disagree with what gets persisted, for any input
+   * including nullish and non-finite values.
+   */
+  function hoverFloor(evenMix) {
+    const base = toWholePercent(evenMix, 0, 30, DEFAULT_PRESET.evenMix);
+    return clamp(base + HOVER_FLOOR_OFFSET, 0, 40);
+  }
+
   function normalizePreset(input) {
-    const evenMix = clamp(Number(input?.evenMix ?? DEFAULT_PRESET.evenMix), 0, 30);
-    const hoverBase = clamp(Number(input?.hoverMix ?? DEFAULT_PRESET.hoverMix), 0, 40);
-    const hoverMix = Math.max(clamp(evenMix + 4, 0, 40), hoverBase);
+    const evenMix = toWholePercent(input?.evenMix, 0, 30, DEFAULT_PRESET.evenMix);
+    const hoverBase = toWholePercent(input?.hoverMix, 0, 40, DEFAULT_PRESET.hoverMix);
+    const hoverMix = Math.max(hoverFloor(evenMix), hoverBase);
 
     const hoverOutline = input?.hoverOutline !== false;
 
@@ -71,13 +98,68 @@ const ZSConfig = (() => {
     return next;
   }
 
+  /**
+   * Hostname candidates from nearest to farthest: the exact host first, then
+   * each shorter parent suffix. Single-label hosts have no parents.
+   */
+  function getHostCandidates(hostname) {
+    const host = String(hostname || "").toLowerCase();
+    if (!host) {
+      return [];
+    }
+
+    const parts = host.split(".").filter(Boolean);
+    if (parts.length <= 1) {
+      return [host];
+    }
+
+    const candidates = [host];
+    for (let i = 1; i < parts.length - 1; i += 1) {
+      candidates.push(parts.slice(i).join("."));
+    }
+
+    return candidates;
+  }
+
+  /**
+   * Resolve the site override that actually applies to `hostname`.
+   *
+   * This is the single source of truth shared by the content script and the
+   * popup so both agree on which domain's settings are in effect. An exact
+   * host match wins; otherwise the nearest parent suffix with an override is
+   * used, and parent overrides (including `enabled: false`) apply to child
+   * hosts. Returns `null` when no candidate has an override.
+   *
+   * @returns {{ host: string, override: object, exact: boolean } | null}
+   */
+  function resolveSiteOverride(config, hostname) {
+    const host = String(hostname || "").toLowerCase();
+    if (!host) {
+      return null;
+    }
+
+    const sites = config?.sites ?? {};
+    for (const candidate of getHostCandidates(host)) {
+      const override = sites[candidate];
+      if (override) {
+        return { host: candidate, override, exact: candidate === host };
+      }
+    }
+
+    return null;
+  }
+
   return {
     STORAGE_KEY,
     DEFAULT_PRESET,
+    HOVER_FLOOR_OFFSET,
     clamp,
+    hoverFloor,
     normalizePreset,
     normalizeSiteOverride,
     normalizeConfig,
+    getHostCandidates,
+    resolveSiteOverride,
   };
 })();
 

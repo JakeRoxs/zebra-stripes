@@ -20,7 +20,18 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
-const { build, validate, DEFAULT_ROOT: ROOT, DEFAULT_TARGET, TARGETS, TARGET_NAME } = require('../scripts/build.js');
+const {
+  build,
+  validate,
+  report,
+  parseRoot,
+  parseTarget,
+  readFirefoxOverlay,
+  DEFAULT_ROOT: ROOT,
+  DEFAULT_TARGET,
+  TARGETS,
+  TARGET_NAME,
+} = require('../scripts/build.js');
 const {
   EXTENSION_FILES,
   collectManifestRefs,
@@ -839,4 +850,263 @@ test('checked-in firefox overlay declares gecko_android and chrome output omits 
   assert.deepEqual(build().problems, []);
   const chromeManifest = JSON.parse(fs.readFileSync(path.join(DIST, 'manifest.json'), 'utf8'));
   assert.deepEqual(chromeManifest, readManifest(), 'chrome manifest must equal the root manifest');
+});
+
+// ---------------------------------------------------------------------------
+// In-process failure paths
+//
+// The CLI failure paths are exercised in-process (not through spawnSync) so
+// that coverage instrumentation sees them. Each test captures stderr and
+// restores process.exitCode so a failed build does not poison the runner.
+// ---------------------------------------------------------------------------
+
+/**
+ * Run build() in-process against a fixture root, capturing its stderr output
+ * and neutralizing the process.exitCode side effect of fail().
+ */
+function buildInProcess(root, target) {
+  const realWrite = process.stderr.write;
+  const realExitCode = process.exitCode;
+  let stderr = '';
+  try {
+    process.stderr.write = (chunk) => {
+      stderr += String(chunk);
+      return true;
+    };
+    const result = build(root, target);
+    return { result, stderr };
+  } finally {
+    process.stderr.write = realWrite;
+    process.exitCode = realExitCode;
+  }
+}
+
+test('parseRoot accepts a directory and rejects a missing or flag-shaped value', () => {
+  assert.equal(parseRoot([]), ROOT, 'no --root falls back to the repository root');
+
+  const tmp = mkTmp();
+  try {
+    const dir = path.join(tmp, 'repo');
+    fs.mkdirSync(dir);
+    assert.equal(parseRoot(['--root', dir]), dir, 'an explicit directory is used as given');
+
+    // `--root` with no following argument.
+    const realWrite = process.stderr.write;
+    const realExitCode = process.exitCode;
+    try {
+      process.stderr.write = () => true;
+      assert.equal(parseRoot(['--root']), null, '--root with no value must fail');
+      assert.equal(process.exitCode, 1, 'a malformed --root must set the exit code');
+    } finally {
+      process.stderr.write = realWrite;
+      process.exitCode = realExitCode;
+    }
+
+    // `--root --target chrome`: the next token is a flag, not a directory.
+    try {
+      process.stderr.write = () => true;
+      process.exitCode = 0;
+      assert.equal(parseRoot(['--root', '--target', 'chrome']), null);
+      assert.equal(process.exitCode, 1);
+    } finally {
+      process.stderr.write = realWrite;
+      process.exitCode = realExitCode;
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('parseTarget accepts known targets and rejects unknown or missing values', () => {
+  assert.equal(parseTarget([]), 'chrome', 'no --target falls back to the default');
+  assert.equal(parseTarget(['--target', 'chrome']), 'chrome');
+  assert.equal(parseTarget(['--target', 'firefox']), 'firefox');
+
+  const realWrite = process.stderr.write;
+  const realExitCode = process.exitCode;
+  try {
+    process.stderr.write = () => true;
+    process.exitCode = 0;
+    assert.equal(parseTarget(['--target']), null, '--target with no value must fail');
+    assert.equal(process.exitCode, 1);
+
+    process.exitCode = 0;
+    assert.equal(parseTarget(['--target', 'safari']), null, 'an unknown target must fail');
+    assert.equal(process.exitCode, 1);
+  } finally {
+    process.stderr.write = realWrite;
+    process.exitCode = realExitCode;
+  }
+});
+
+test('readFirefoxOverlay reports a read error other than ENOENT', () => {
+  // config/firefox.json exists but is a directory, so readFileSync throws
+  // EISDIR rather than ENOENT; the "could not be read" branch must fire.
+  const root = mkTmp();
+  try {
+    fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'config', 'firefox.json'));
+
+    const { problems, browserSpecificSettings } = readFirefoxOverlay(root);
+    assert.equal(problems.length, 1, `expected exactly one problem, got: ${problems.join('; ')}`);
+    assert.match(problems[0], /config\/firefox\.json: could not be read/);
+    assert.equal(browserSpecificSettings, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('readFirefoxOverlay reports invalid JSON in the overlay config', () => {
+  const root = mkTmp();
+  try {
+    fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'config', 'firefox.json'), '{ not json');
+
+    const { problems, browserSpecificSettings } = readFirefoxOverlay(root);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /config\/firefox\.json: invalid JSON/);
+    assert.equal(browserSpecificSettings, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('validate reports an unreadable manifest.json before any wipe', () => {
+  const root = makeFixture();
+  try {
+    // Replace the manifest with unparseable content.
+    fs.writeFileSync(path.join(root, 'manifest.json'), '{ broken');
+
+    const { problems, manifest } = validate(root, 'chrome');
+    assert.equal(problems.length, 1, `only the manifest problem should be reported, got: ${problems.join('; ')}`);
+    assert.match(problems[0], /^manifest\.json: unreadable or invalid JSON/);
+    assert.equal(manifest, null, 'no manifest is returned when it cannot be parsed');
+
+    // The build must refuse to wipe dist/chrome.
+    const seedDir = path.join(root, 'dist', 'chrome');
+    fs.mkdirSync(seedDir, { recursive: true });
+    fs.writeFileSync(path.join(seedDir, 'prior-output.txt'), 'previous build');
+    const before = snapshot(seedDir);
+
+    const { result, stderr } = buildInProcess(root, 'chrome');
+    assert.deepEqual(result.problems, problems);
+    assert.equal(result.target, 'chrome');
+    assert.match(stderr, /validation failed, dist\/chrome was not touched/);
+    assert.deepEqual(snapshot(seedDir), before, 'a broken manifest must not wipe prior output');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('validate rejects a manifest that is not MV3', () => {
+  const root = makeFixture();
+  try {
+    const manifestPath = path.join(root, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.manifest_version = 2;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+
+    const { problems } = validate(root, 'chrome');
+    assert.equal(problems.length, 1, `only the version problem should be reported, got: ${problems.join('; ')}`);
+    assert.match(problems[0], /manifest\.json: manifest_version is 2, expected 3/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('validate rejects a popup.html reference outside the allowlist', () => {
+  const root = makeFixture();
+  try {
+    fs.writeFileSync(path.join(root, 'popup.html'), '<html><script src="popup-legacy.js"></script></html>');
+
+    const { problems } = validate(root, 'chrome');
+    assert.equal(problems.length, 1, `only the popup reference should be reported, got: ${problems.join('; ')}`);
+    assert.match(problems[0], /popup\.html references "popup-legacy\.js" which is not in the build allowlist/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('validate reports a missing popup.html', () => {
+  const root = makeFixture();
+  try {
+    fs.rmSync(path.join(root, 'popup.html'));
+
+    const { problems } = validate(root, 'chrome');
+    assert.ok(
+      problems.some((p) => p === 'popup.html: not found'),
+      `missing popup.html must be reported, got: ${problems.join('; ')}`,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('build rejects an unknown target without validating anything', () => {
+  const root = makeFixture();
+  try {
+    const { result, stderr } = buildInProcess(root, 'safari');
+    assert.deepEqual(result, { written: [], removed: [], problems: ['unknown target'], target: 'safari' });
+    assert.match(stderr, /unknown target "safari"; expected one of chrome, firefox/);
+    // No dist directory should have been created for the bogus target.
+    assert.ok(!fs.existsSync(path.join(root, 'dist', 'safari')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('build refuses to wipe when dist target validation fails', () => {
+  // Source validation must pass first, so start from a complete fixture and
+  // then break only the dist target.
+  const tmp = mkTmp();
+  try {
+    const root = makeFixture();
+    try {
+      const outside = path.join(tmp, 'outside');
+      fs.mkdirSync(outside, { recursive: true });
+      fs.writeFileSync(path.join(outside, 'important.txt'), 'do not wipe');
+      // dist is a junction pointing outside the repository root: validateTarget
+      // must reject it before build() wipes anything.
+      fs.symlinkSync(outside, path.join(root, 'dist'), 'junction');
+
+      const { result, stderr } = buildInProcess(root, 'chrome');
+      assert.ok(
+        result.problems.length > 0,
+        `target validation must fail, got: ${result.problems.join('; ')}`,
+      );
+      assert.equal(result.target, 'chrome');
+      assert.deepEqual(result.written, []);
+      assert.match(stderr, /dist target validation failed/);
+      assert.equal(
+        fs.readFileSync(path.join(outside, 'important.txt'), 'utf8'),
+        'do not wipe',
+        'the symlinked dist parent must survive a failed target validation',
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('report prints a staging summary only for a clean build', () => {
+  const realWrite = process.stdout.write;
+  let stdout = '';
+  try {
+    process.stdout.write = (chunk) => {
+      stdout += String(chunk);
+      return true;
+    };
+
+    report({ written: ['manifest.json', 'content.js'], removed: [], problems: [], target: 'chrome' });
+    assert.match(stdout, /build: staged 2 file\(s\) into dist\/chrome/);
+    assert.match(stdout, /  manifest\.json\n  content\.js\n/);
+
+    stdout = '';
+    report({ written: [], removed: [], problems: ['unknown target'], target: 'chrome' });
+    assert.equal(stdout, '', 'a failed build must not print a staging summary');
+  } finally {
+    process.stdout.write = realWrite;
+  }
 });

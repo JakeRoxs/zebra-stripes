@@ -4,15 +4,15 @@
 </h1>
 
 [![Chrome Web Store — Add to Chrome][chrome-badge]][chrome-store]
-[![Firefox Add-ons — Awaiting approval][firefox-badge]][firefox-store]
+[![Firefox Add-ons — Add to Firefox][firefox-badge]][firefox-store]
 
 [![Extension version](https://img.shields.io/github/package-json/v/JakeRoxs/zebra-stripes?label=extension&color=blue)](https://github.com/JakeRoxs/zebra-stripes/releases)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_shield)
 
 Zebra Stripes is a small browser extension that makes tables easier to read by
-adding subtle, alternating row colors to tables inside a page's `<main>`
-element. The stripes are tinted from the site's own theme colors, so they blend
-in instead of clashing with the page.
+adding subtle, alternating row colors to tables inside a page's `<main>` element
+or an accessible `[role="main"]` landmark. The stripes are tinted from the
+site's own theme colors, so they blend in instead of clashing with the page.
 
 ## Features
 
@@ -33,11 +33,10 @@ in instead of clashing with the page.
 
 ## Installing in Firefox
 
-Zebra Stripes has been submitted to [Firefox Add-ons][firefox-store] and is
-awaiting Mozilla approval. Until it’s available, you can
-[build and load it temporarily](#for-maintainers). The build targets desktop
-Firefox 140+ and Firefox for Android 142+ and has been smoke-tested on Firefox
-for Android (Fennec 162.0.0).
+1. Open [Zebra Stripes on Firefox Add-ons][firefox-store].
+2. Select **Add to Firefox** and confirm.
+
+The extension supports desktop Firefox 140+ and Firefox for Android 142+.
 
 ## Using the extension
 
@@ -45,7 +44,8 @@ Open the popup from the toolbar icon to configure:
 
 - **Enable Zebra Stripes** — turns striping on or off globally.
 - **Even row variation** — how strongly even rows are tinted (0–30%).
-- **Hover variation** — how strongly a hovered row is tinted (0–40%).
+- **Hover variation** — how strongly a hovered row is tinted. At least 4 points
+  above the even row variation, up to 40%.
 - **Hover row outline** — adds a subtle outline to hovered rows.
 - **This site** — per-host overrides that beat the defaults above; use **Reset
   this site to default** to clear them.
@@ -54,8 +54,9 @@ Changes apply live, without reloading the page.
 
 ## Limitations
 
-- Stripes apply only to tables inside a page's `<main>` element. Tables outside
-  `<main>` are not styled.
+- Stripes apply only to tables inside a page's `<main>` element or an accessible
+  `[role="main"]` landmark. Tables outside those landmarks and interactive
+  `role="grid"` tables are not styled.
 - The extension runs only on `http://` and `https://` pages. It does not affect
   other pages (for example `chrome://` or `file://` pages).
 
@@ -106,6 +107,10 @@ npm run package
 Use `npm run release:prepare` to run tests before packaging. All of these
 commands work with Node.js and npm alone.
 
+Before submitting a release, run `npm run visual:check` with both browsers
+and follow the [installed extension smoke test](docs/visual-regression.md#installed-extension-smoke-test).
+The automated rendering checks simulate extension storage.
+
 Loading the Chrome build for development: open `chrome://extensions`, enable
 **Developer mode**, click **Load unpacked**, and select the `dist/chrome`
 directory.
@@ -113,7 +118,17 @@ directory.
 To temporarily load the Firefox build, open
 `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and
 select `dist/firefox/manifest.json`. Firefox removes temporary add-ons on
-restart. Firefox-specific build settings come from `config/firefox.json`.
+restart. The **Temporary Extensions** card in `about:debugging` is only the
+debugger entry; it is not the extension's toolbar menu. In a normal tab, open
+Firefox's **Extensions** (puzzle-piece) menu, use the menu beside **Zebra
+Stripes** to choose **Pin to Toolbar**, then click the pinned icon to open the
+popup. Firefox-specific build settings come from `config/firefox.json`.
+
+For Firefox installed as a Flatpak, prefer loading the packaged Firefox ZIP
+instead of the manifest file: the Flatpak file portal may expose the selected
+manifest without its sibling popup and icon assets. Run `npm run package`, then
+select `dist/release/zebra-stripes-firefox-<version>.zip` in **Load Temporary
+Add-on**.
 
 For Firefox for Android, connect a device with USB debugging enabled and turn
 on **Remote debugging via USB** in Firefox's Developer Tools settings. With
@@ -128,9 +143,10 @@ Android Firefox package installed on the device in `--firefox-apk` (for
 example, `org.mozilla.fennec_fdroid` for Fennec F-Droid). This installs a
 temporary test add-on; it is not the AMO release package.
 
-See the [maintainer release guide](docs/releasing.md).
+See the [maintainer release guide](docs/releasing.md) and the
+[table rendering fixture guide](docs/table-rendering-fixture.md).
 
-[chrome-badge]: https://img.shields.io/badge/Add%20to%20Chrome-1A73E8?style=for-the-badge&logo=googlechrome&logoColor=white
+[chrome-badge]: https://img.shields.io/badge/Chrome%20Web%20Store-Add%20to%20Chrome-1A73E8?style=for-the-badge&logo=googlechrome&logoColor=white
 [chrome-store]: https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc
-[firefox-badge]: https://img.shields.io/badge/Firefox%20Add--ons-Awaiting%20approval-B73514?style=for-the-badge&logo=firefoxbrowser&logoColor=white
+[firefox-badge]: https://img.shields.io/badge/Firefox%20Add--ons-Add%20to%20Firefox-B73514?style=for-the-badge&logo=firefoxbrowser&logoColor=white
 [firefox-store]: https://addons.mozilla.org/en-US/firefox/addon/zebra-stripes-ext/
