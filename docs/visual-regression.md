@@ -1,7 +1,7 @@
 # Cross-browser rendering checks (visual regression)
 
-Agendo todo 015. A repeatable, dependency-free desktop harness that drives the
-table-rendering fixture (`tests/fixtures/table-rendering/index.html`, which
+A repeatable, dependency-free desktop harness that drives the table-rendering
+fixture (`tests/fixtures/table-rendering/index.html`, which
 links the real `content.css`) in real Chrome and Firefox engines and asserts
 computed styles against the extension's documented rendering contract.
 
@@ -189,21 +189,30 @@ plus 5 cross-snapshot/state assertions).
 > `GECKODRIVER_PATH=/tmp/kilo2/geckodriver`. A Chrome-only run needs no
 > geckodriver.
 
-## Firefox Android smoke test (manual — untested)
+## Firefox Android smoke test
 
-The desktop harness cannot reach Firefox for Android. The concrete blocker,
-verified on this host:
+Manual smoke test performed 2026-12-25 in Fennec F-Droid on a Pixel 10 Pro
+(Android 17 / API 37, Fennec `org.mozilla.fennec_fdroid` 162.0.1), with the
+fixture served from the repository over a local HTTP server. The fixture is
+self-contained and mirrors the extension's rendering logic; do not install the
+extension into Fennec for this fixture check. The extension's asynchronous
+stored-config gate can clear the fixture's own simulated styles, making them
+appear briefly and then disappear.
 
-- `adb` is present (Android SDK platform-tools) but **`adb devices` is empty** —
-  no physical device is connected.
-- **No AVD or emulator image is installed** (`avdmanager`/`emulator` report no
-  system images), so no emulator can be started.
-- geckodriver's Android support requires a connected device or a running
-  emulator; neither is available, and the harness must not download images or
-  binaries automatically.
+After stopping the temporary add-on and reopening the fixture standalone,
+observed: the light-theme ordinary table retained alternating stripes after
+waiting; the filter and disabled-site controls responded; and the page scrolled
+normally. The fixture's Dark theme control also remains available. However, the
+page appeared dark while its control showed Light, indicating Fennec-level or
+another extension's forced-dark rendering. The source of that darkening was not
+identified, so theme colors and semantic-cue parity on Android are not claimed
+as verified. The earlier apparent stripe disappearance was caused by testing
+the fixture with the add-on injected; do not use that run as evidence.
 
-Until a real device or emulator appears, the Android check is **manual and
-untested**. Do not claim it passed.
+Keyboard navigation and focus departure were not exercised because no hardware
+keyboard was attached. Captured standalone screenshots are retained outside the
+repository under `/tmp/kilo2/` during this validation session
+(`fennec-fixture-no-addon.png` and `fennec-fixture-clean-rows.png`).
 
 ### Manual smoke checklist (Firefox for Android)
 
@@ -235,5 +244,5 @@ for Android installed. Load the fixture by serving the repo over `http://`
    selected-row cue stay legible over the translucent tint in both themes.
 10. **Screenshot** the fixture in light and dark for the release record.
 
-Record the device model, Android version, Firefox for Android version, and any
-differences from desktop in the todo 015 work log before release.
+For future runs, record the device model, Android version, Firefox for Android
+version, and any differences from desktop in the release validation record.
