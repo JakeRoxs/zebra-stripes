@@ -1003,14 +1003,69 @@ function countTinted(state) {
 }
 
 /**
+ * Verifies the fixture toggles and theme restoration actually took effect.
+ * Each check contributes exactly one to pass or failCount. Pure: no driver I/O.
+ */
+function verifyRestorationStates(states, failures) {
+  const { baseline, darkState, disabledState, reEnabledState } = states;
+  let pass = 0, failCount = 0;
+  const record = (ok, message) => {
+    if (ok) { pass++; return; }
+    failures.push(message);
+    failCount++;
+  };
+
+  // Confirm the fixture controls actually reached the expected states; the
+  // disabled-only check would otherwise pass vacuously if the toggle broke.
+  record(disabledState.disabled,
+    '  [disabled gate] fixture toggle did not activate the disabled state');
+  record(!reEnabledState.disabled,
+    '  [re-enabled] fixture toggle did not restore the enabled state');
+
+  // Theme restoration: tint polarity must not change with theme.
+  record(darkState.tables.customDark?.tint === baseline.tables.customDark?.tint,
+    `  [theme restoration] custom-surface-dark tint changed: ${baseline.tables.customDark?.tint} -> ${darkState.tables.customDark?.tint}`);
+  record(darkState.tables.customLight?.tint === baseline.tables.customLight?.tint,
+    `  [theme restoration] custom-surface-light tint changed: ${baseline.tables.customLight?.tint} -> ${darkState.tables.customLight?.tint}`);
+
+  // Standard-style restoration: re-enabled tint count must match baseline.
+  record(countTinted(reEnabledState) === countTinted(baseline),
+    `  [standard-style restoration] tinted row count changed after disable/re-enable: ${countTinted(baseline)} -> ${countTinted(reEnabledState)}`);
+
+  return { pass, failCount };
+}
+
+/**
+ * Hover verification. Chrome must trigger pointer hover; Firefox records the
+ * documented limitation instead of failing. Returns the failCount delta.
+ */
+function verifyHover(engine, states, failures) {
+  const { hoverRectJson, hoverTriggered, hoverState } = states;
+  if (hoverRectJson && !hoverTriggered) {
+    if (engine === 'chrome') {
+      failures.push('  [hover] pointer hover did not trigger in headless Chrome (unexpected)');
+      return 1;
+    }
+    process.stdout.write('  NOTE: pointer hover did not trigger in headless Firefox; the deterministic :focus-within check is used instead (documented limitation).\n');
+    return 0;
+  }
+  if (hoverTriggered) {
+    // Assert the hovered row gained a gradient tint.
+    const marked = hoverState.hover;
+    if (!marked.bgImage || marked.bgImage === 'none') {
+      failures.push('  [hover] hovered row has no gradient tint');
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/**
  * Runs every assertion against every captured state and prints the summary.
  * Pure: no driver interaction, so it can be unit-tested independently.
  */
 function reportResults(engine, states) {
-  const {
-    baseline, focusState, hoverState, hoverTriggered, hoverRectJson,
-    darkState, restoredState, disabledState, reEnabledState,
-  } = states;
+  const { baseline, focusState, hoverState, darkState, restoredState, disabledState, reEnabledState } = states;
 
   const allStates = [
     ['baseline (light)', baseline], ['focus-within', focusState], ['hover', hoverState],
@@ -1026,59 +1081,10 @@ function reportResults(engine, states) {
     for (const f of result.failures) failures.push(`  [${stateName}] ${f.name}: ${f.msg}`);
   }
 
-  // Confirm the fixture controls actually reached the expected states; the
-  // disabled-only check would otherwise pass vacuously if the toggle broke.
-  if (!disabledState.disabled) {
-    failures.push('  [disabled gate] fixture toggle did not activate the disabled state');
-    failCount++;
-  } else {
-    pass++;
-  }
-  if (reEnabledState.disabled) {
-    failures.push('  [re-enabled] fixture toggle did not restore the enabled state');
-    failCount++;
-  } else {
-    pass++;
-  }
-
-  // Theme restoration: tint polarity must not change with theme.
-  if (darkState.tables.customDark?.tint !== baseline.tables.customDark?.tint) {
-    failures.push(`  [theme restoration] custom-surface-dark tint changed: ${baseline.tables.customDark?.tint} -> ${darkState.tables.customDark?.tint}`);
-    failCount++;
-  } else {
-    pass++;
-  }
-  if (darkState.tables.customLight?.tint !== baseline.tables.customLight?.tint) {
-    failures.push(`  [theme restoration] custom-surface-light tint changed: ${baseline.tables.customLight?.tint} -> ${darkState.tables.customLight?.tint}`);
-    failCount++;
-  } else {
-    pass++;
-  }
-
-  // Standard-style restoration: re-enabled tint count must match baseline.
-  if (countTinted(reEnabledState) !== countTinted(baseline)) {
-    failures.push(`  [standard-style restoration] tinted row count changed after disable/re-enable: ${countTinted(baseline)} -> ${countTinted(reEnabledState)}`);
-    failCount++;
-  } else {
-    pass++;
-  }
-
-  // Hover: Chrome must trigger; Firefox records the limitation if not.
-  if (hoverRectJson && !hoverTriggered) {
-    if (engine === 'chrome') {
-      failures.push('  [hover] pointer hover did not trigger in headless Chrome (unexpected)');
-      failCount++;
-    } else {
-      process.stdout.write('  NOTE: pointer hover did not trigger in headless Firefox; the deterministic :focus-within check is used instead (documented limitation).\n');
-    }
-  } else if (hoverTriggered) {
-    // Assert the hovered row gained a gradient tint.
-    const marked = hoverState.hover;
-    if (!marked.bgImage || marked.bgImage === 'none') {
-      failures.push('  [hover] hovered row has no gradient tint');
-      failCount++;
-    }
-  }
+  const restoration = verifyRestorationStates(states, failures);
+  pass += restoration.pass;
+  failCount += restoration.failCount;
+  failCount += verifyHover(engine, states, failures);
 
   process.stdout.write(`  checks: ${pass} pass, ${failCount} fail\n`);
   if (failures.length > 0) process.stdout.write(`  failures:\n${failures.join('\n')}\n`);
