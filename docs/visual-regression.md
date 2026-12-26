@@ -219,25 +219,23 @@ and return without a reload. Repeat on Android when validating mobile support.
 
 ## Firefox Android smoke test
 
-Manual smoke test performed 2026-12-25 in Fennec F-Droid on a Pixel 10 Pro
-(Android 17 / API 37, Fennec `org.mozilla.fennec_fdroid` 162.0.1), with the
-fixture served from the repository over a local HTTP server. The fixture is
-self-contained and mirrors the extension's rendering logic; do not install the
-extension into Fennec for this fixture check. Both write to the same DOM
-attributes and style properties.
+Manual smoke test performed 2026-12-26 in Fennec F-Droid on a Pixel 10 Pro
+(Android 17 / API 37, Fennec `org.mozilla.fennec_fdroid` 162.0.1). Installed the
+packaged Firefox 1.0.0 build temporarily with `web-ext` 10.10.0 and opened a
+plain, standalone HTTP page containing only a three-row table and a button to
+hide the second row (not the rendering fixture).
 
-After stopping the temporary add-on and reopening the fixture standalone,
-observed: the light-theme ordinary table retained alternating stripes after
-waiting; the filter and disabled-site controls responded; and the page scrolled
-normally. The fixture's Dark theme control also remains available. However, the
-page appeared dark while its control showed Light, indicating Fennec-level or
-another extension's forced-dark rendering. The source of that darkening was not
-identified, so theme colors and semantic-cue parity on Android are not claimed
-as verified. Stripes appeared to disappear with the add-on injected. That
-run did not isolate the cause or verify the installed extension.
+Observed on the installed extension: the second row was visibly tinted with
+the first and third rows untinted; after hiding the second row, the third row
+became tinted. The popup opened in Fennec, displayed the current host and the
+12% hover floor, and dragging the hover control to the left stopped at 12%.
+Turning the global setting off removed the tint from the currently loaded
+page. The browser chrome used a dark theme while the standalone test page
+remained light; this run did not exercise a dark page surface or all semantic
+row-color combinations.
 
-Keyboard navigation and focus departure were not exercised because no hardware
-keyboard was attached.
+Not exercised: keyboard navigation, focus departure, or a broader set of
+real-site layouts.
 
 ### Manual smoke checklist (Firefox for Android)
 
