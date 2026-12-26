@@ -146,7 +146,7 @@ temporary test add-on; it is not the AMO release package.
 See the [maintainer release guide](docs/releasing.md) and the
 [table rendering fixture guide](docs/table-rendering-fixture.md).
 
-[chrome-badge]: https://img.shields.io/badge/Add%20to%20Chrome-1A73E8?style=for-the-badge&logo=googlechrome&logoColor=white
+[chrome-badge]: https://img.shields.io/badge/Chrome%20Web%20Store-Add%20to%20Chrome-1A73E8?style=for-the-badge&logo=googlechrome&logoColor=white
 [chrome-store]: https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc
 [firefox-badge]: https://img.shields.io/badge/Firefox%20Add--ons-Add%20to%20Firefox-B73514?style=for-the-badge&logo=firefoxbrowser&logoColor=white
 [firefox-store]: https://addons.mozilla.org/en-US/firefox/addon/zebra-stripes-ext/
