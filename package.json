@@ -1,6 +1,6 @@
 {
   "name": "zebra-stripes",
-  "version": "0.2.6",
+  "version": "1.0.0",
   "description": "Alternating row colors for Bamboo tables",
   "private": true,
   "license": "MIT",

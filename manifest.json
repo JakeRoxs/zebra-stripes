@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Zebra Stripes",
-  "version": "0.2.6",
+  "version": "1.0.0",
   "description": "Adds alternating row colors to tables",
   "permissions": [
     "storage",

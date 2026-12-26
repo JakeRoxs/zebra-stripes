@@ -114,7 +114,11 @@ directory.
 To temporarily load the Firefox build, open
 `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and
 select `dist/firefox/manifest.json`. Firefox removes temporary add-ons on
-restart. Firefox-specific build settings come from `config/firefox.json`.
+restart. The **Temporary Extensions** card in `about:debugging` is only the
+debugger entry; it is not the extension's toolbar menu. In a normal tab, open
+Firefox's **Extensions** (puzzle-piece) menu, use the menu beside **Zebra
+Stripes** to choose **Pin to Toolbar**, then click the pinned icon to open the
+popup. Firefox-specific build settings come from `config/firefox.json`.
 
 For Firefox for Android, connect a device with USB debugging enabled and turn
 on **Remote debugging via USB** in Firefox's Developer Tools settings. With

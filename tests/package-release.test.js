@@ -239,7 +239,7 @@ const PREFLIGHT_CASES = [
       fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
     } },
   { name: 'a non-numeric manifest version', args: [],
-    stderr: /manifest\.json: version '0\.2\.6-beta' is not a dotted numeric version/,
+    stderr: /manifest\.json: version '\d+\.\d+\.\d+-beta' is not a dotted numeric version/,
     mutate: (root) => {
       const p = path.join(root, 'manifest.json');
       const manifest = JSON.parse(fs.readFileSync(p, 'utf8'));

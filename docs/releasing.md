@@ -14,7 +14,7 @@ workflow** to prepare both store ZIPs as a **draft GitHub Release**:
 - **Use workflow from**: choose `main` or another branch you want to build.
 - **tag**: leave blank to build the selected commit and infer `v<version>` from
   `package.json`. The version must also match `manifest.json`. Enter an
-  existing tag (for example `v0.2.6`) to build that tag instead.
+  existing tag (for example `v1.0.0`) to build that tag instead.
 - **prerelease**: optional, defaults to unchecked. When checked, the draft is
   flagged as a prerelease for when it is eventually published.
 
