@@ -1389,7 +1389,7 @@ test('popup resolution matches the content script resolution for the same config
     cfg.normalizeSiteOverride(shared.override).evenMix,
   );
   assert.equal(
-    env.getEl('previewStatus').textContent.includes('github.com'),
+    /(^|[^a-z0-9.-])github\.com([^a-z0-9.-]|$)/i.test(env.getEl('previewStatus').textContent),
     true,
     'the inherited source domain must be named',
   );
