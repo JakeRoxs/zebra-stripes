@@ -27,14 +27,35 @@ const ZSConfig = (() => {
     hoverOutline: true,
   };
 
+  /**
+   * The hover tint is never weaker than the even-row tint plus this many
+   * percentage points. popup.js mirrors the resulting floor onto the native
+   * range control's `min` so the browser clamps the thumb during a drag
+   * instead of the value snapping back once a debounced save reflects the
+   * normalized preset.
+   */
+  const HOVER_FLOOR_OFFSET = 4;
+
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
+  }
+
+  /**
+   * The minimum hover tint the runtime will ever apply for a given even-row
+   * tint. Mirrors normalizePreset's own arithmetic exactly (even mix clamped
+   * to 0-30, plus the offset, clamped to 0-40) so the popup's native range
+   * `min` can never disagree with what gets persisted.
+   */
+  function hoverFloor(evenMix) {
+    const value = Number(evenMix);
+    const base = Number.isFinite(value) ? value : DEFAULT_PRESET.evenMix;
+    return clamp(clamp(base, 0, 30) + HOVER_FLOOR_OFFSET, 0, 40);
   }
 
   function normalizePreset(input) {
     const evenMix = clamp(Number(input?.evenMix ?? DEFAULT_PRESET.evenMix), 0, 30);
     const hoverBase = clamp(Number(input?.hoverMix ?? DEFAULT_PRESET.hoverMix), 0, 40);
-    const hoverMix = Math.max(clamp(evenMix + 4, 0, 40), hoverBase);
+    const hoverMix = Math.max(hoverFloor(evenMix), hoverBase);
 
     const hoverOutline = input?.hoverOutline !== false;
 
@@ -125,7 +146,9 @@ const ZSConfig = (() => {
   return {
     STORAGE_KEY,
     DEFAULT_PRESET,
+    HOVER_FLOOR_OFFSET,
     clamp,
+    hoverFloor,
     normalizePreset,
     normalizeSiteOverride,
     normalizeConfig,

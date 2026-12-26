@@ -4,7 +4,7 @@
 </h1>
 
 [![Chrome Web Store — Add to Chrome][chrome-badge]][chrome-store]
-[![Firefox Add-ons — Awaiting approval][firefox-badge]][firefox-store]
+[![Firefox Add-ons — Add to Firefox][firefox-badge]][firefox-store]
 
 [![Extension version](https://img.shields.io/github/package-json/v/JakeRoxs/zebra-stripes?label=extension&color=blue)](https://github.com/JakeRoxs/zebra-stripes/releases)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fzebra-stripes?ref=badge_shield)
@@ -33,11 +33,10 @@ site's own theme colors, so they blend in instead of clashing with the page.
 
 ## Installing in Firefox
 
-Zebra Stripes has been submitted to [Firefox Add-ons][firefox-store] and is
-awaiting Mozilla approval. Until it’s available, you can
-[build and load it temporarily](#for-maintainers). The build targets desktop
-Firefox 140+ and Firefox for Android 142+ and has been smoke-tested on Firefox
-for Android (Fennec 162.0.0).
+1. Open [Zebra Stripes on Firefox Add-ons][firefox-store].
+2. Select **Add to Firefox** and confirm.
+
+The extension supports desktop Firefox 140+ and Firefox for Android 142+.
 
 ## Using the extension
 
@@ -45,7 +44,8 @@ Open the popup from the toolbar icon to configure:
 
 - **Enable Zebra Stripes** — turns striping on or off globally.
 - **Even row variation** — how strongly even rows are tinted (0–30%).
-- **Hover variation** — how strongly a hovered row is tinted (0–40%).
+- **Hover variation** — how strongly a hovered row is tinted. At least 4 points
+  above the even row variation, up to 40%.
 - **Hover row outline** — adds a subtle outline to hovered rows.
 - **This site** — per-host overrides that beat the defaults above; use **Reset
   this site to default** to clear them.
@@ -120,6 +120,12 @@ Firefox's **Extensions** (puzzle-piece) menu, use the menu beside **Zebra
 Stripes** to choose **Pin to Toolbar**, then click the pinned icon to open the
 popup. Firefox-specific build settings come from `config/firefox.json`.
 
+For Firefox installed as a Flatpak, prefer loading the packaged Firefox ZIP
+instead of the manifest file: the Flatpak file portal may expose the selected
+manifest without its sibling popup and icon assets. Run `npm run package`, then
+select `dist/release/zebra-stripes-firefox-<version>.zip` in **Load Temporary
+Add-on**.
+
 For Firefox for Android, connect a device with USB debugging enabled and turn
 on **Remote debugging via USB** in Firefox's Developer Tools settings. With
 `adb` installed and the device authorized (`adb devices` shows it), run:
@@ -138,5 +144,5 @@ See the [maintainer release guide](docs/releasing.md) and the
 
 [chrome-badge]: https://img.shields.io/badge/Add%20to%20Chrome-1A73E8?style=for-the-badge&logo=googlechrome&logoColor=white
 [chrome-store]: https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc
-[firefox-badge]: https://img.shields.io/badge/Firefox%20Add--ons-Awaiting%20approval-B73514?style=for-the-badge&logo=firefoxbrowser&logoColor=white
+[firefox-badge]: https://img.shields.io/badge/Firefox%20Add--ons-Add%20to%20Firefox-B73514?style=for-the-badge&logo=firefoxbrowser&logoColor=white
 [firefox-store]: https://addons.mozilla.org/en-US/firefox/addon/zebra-stripes-ext/

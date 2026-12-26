@@ -39,6 +39,8 @@ function getElements() {
     siteHoverValue: document.getElementById("siteHoverValue"),
     defaultOutline: document.getElementById("defaultOutline"),
     siteOutline: document.getElementById("siteOutline"),
+    defaultHoverHint: document.getElementById("defaultHoverHint"),
+    siteHoverHint: document.getElementById("siteHoverHint"),
     siteLabel: document.getElementById("siteLabel"),
     preview: document.getElementById("preview"),
     previewStatus: document.getElementById("previewStatus"),
@@ -57,6 +59,91 @@ function updateValueLabels(els) {
   els.defaultHoverValue.textContent = String(els.defaultHover.value);
   els.siteEvenValue.textContent = String(els.siteEven.value);
   els.siteHoverValue.textContent = String(els.siteHover.value);
+}
+
+/** Write a range value only when it actually differs. */
+function setRangeValue(el, value) {
+  if (!el) {
+    return;
+  }
+  const next = String(value);
+  if (el.value !== next) {
+    el.value = next;
+  }
+}
+
+/**
+ * Update one hover control's native `min` and hint text.
+ *
+ * Deliberately never touches `.value`: the caller decides when the value is
+ * written relative to the new min. A native range clamps an assigned value
+ * against the `min` in effect at the moment of assignment, so a stale min
+ * would silently eat an incoming value that the next sync could never restore.
+ *
+ * The hint is only rewritten when the text actually changes, so a steady drag
+ * does not hammer the DOM.
+ */
+function syncHoverFloor(evenEl, hoverEl, hintEl) {
+  if (!hoverEl) {
+    return;
+  }
+
+  const floor = ZSConfig.hoverFloor(evenEl ? evenEl.value : undefined);
+  const min = String(floor);
+  if (hoverEl.min !== min) {
+    hoverEl.min = min;
+  }
+
+  if (hintEl) {
+    const text =
+      `Hover tint floor: ${floor}% (even-row tint plus ` +
+      `${ZSConfig.HOVER_FLOOR_OFFSET} percentage points).`;
+    if (hintEl.textContent !== text) {
+      hintEl.textContent = text;
+    }
+  }
+}
+
+/**
+ * Apply a normalized preset to one even/hover pair.
+ *
+ * Order matters. Set the even mix first, sync the hover `min` from it, and only
+ * then write the hover value. Assigning the hover value before the min is
+ * updated lets a high-to-low transition (reset, import, or an inherited
+ * override being replaced) clamp the incoming value against a floor that is
+ * about to be lowered.
+ */
+function applyPresetPair(evenEl, hoverEl, hintEl, preset) {
+  if (!hoverEl || !preset) {
+    return;
+  }
+  setRangeValue(evenEl, preset.evenMix);
+  syncHoverFloor(evenEl, hoverEl, hintEl);
+  setRangeValue(hoverEl, preset.hoverMix);
+}
+
+/**
+ * Drag-time clamp. The min is already current here, so a value below the floor
+ * is the user's own drag and gets pulled back up.
+ */
+function clampHoverValue(hoverEl, floor) {
+  const current = Number(hoverEl.value);
+  if (Number.isFinite(current) && current < floor) {
+    hoverEl.value = String(floor);
+  }
+}
+
+function syncHoverBounds(els) {
+  for (const [evenEl, hoverEl, hintEl] of [
+    [els.defaultEven, els.defaultHover, els.defaultHoverHint],
+    [els.siteEven, els.siteHover, els.siteHoverHint],
+  ]) {
+    if (!hoverEl) {
+      continue;
+    }
+    syncHoverFloor(evenEl, hoverEl, hintEl);
+    clampHoverValue(hoverEl, ZSConfig.hoverFloor(evenEl ? evenEl.value : undefined));
+  }
 }
 
 function setSiteControlsEnabled(els, enabled) {
@@ -245,9 +332,9 @@ function handleToggleSiteClick(els) {
   const preset = sitePresetFor(els, state);
   els.siteEnabled.checked = true;
   els.siteActive.checked = !state.enabled;
-  els.siteEven.value = String(preset.evenMix);
-  els.siteHover.value = String(preset.hoverMix);
+  applyPresetPair(els.siteEven, els.siteHover, els.siteHoverHint, preset);
   els.siteOutline.checked = preset.hoverOutline !== false;
+  syncHoverBounds(els);
   updateValueLabels(els);
   refreshSiteUiState(els);
   updateSiteSourceLabel(els);
@@ -537,10 +624,8 @@ function applyFormStateToConfig(config, state) {
 }
 
 function reflectSavedState(els, state) {
-  els.defaultEven.value = String(state.default.evenMix);
-  els.defaultHover.value = String(state.default.hoverMix);
-  els.siteEven.value = String(state.site.evenMix);
-  els.siteHover.value = String(state.site.hoverMix);
+  applyPresetPair(els.defaultEven, els.defaultHover, els.defaultHoverHint, state.default);
+  applyPresetPair(els.siteEven, els.siteHover, els.siteHoverHint, state.site);
   updateValueLabels(els);
 }
 
@@ -1010,8 +1095,7 @@ function syncSiteFieldsFromResolution(els) {
     return;
   }
   const preset = sitePresetFor(els, state);
-  els.siteEven.value = String(preset.evenMix);
-  els.siteHover.value = String(preset.hoverMix);
+  applyPresetPair(els.siteEven, els.siteHover, els.siteHoverHint, preset);
   els.siteOutline.checked = preset.hoverOutline !== false;
   els.siteActive.checked = state.enabled;
 }
@@ -1022,6 +1106,9 @@ function wireSaveHandlers(els) {
 
   const onInput = () => {
     syncSiteFieldsFromResolution(els);
+    // Clamp synchronously so the label and preview reflect the floored value
+    // before any async save can write it back.
+    syncHoverBounds(els);
     updateValueLabels(els);
     refreshSiteUiState(els);
     updateSiteSourceLabel(els);
@@ -1096,12 +1183,10 @@ function populateForm(els, config, host) {
   els.siteLabel.textContent = describeSiteSource(host, resolution);
   els.siteActive.checked = effectiveEnabled;
   els.siteEnabled.checked = Boolean(resolution?.exact);
-  els.siteEven.value = String(effectivePreset.evenMix);
-  els.siteHover.value = String(effectivePreset.hoverMix);
+  applyPresetPair(els.siteEven, els.siteHover, els.siteHoverHint, effectivePreset);
   els.siteOutline.checked = effectivePreset.hoverOutline !== false;
 
-  els.defaultEven.value = String(config.default.evenMix);
-  els.defaultHover.value = String(config.default.hoverMix);
+  applyPresetPair(els.defaultEven, els.defaultHover, els.defaultHoverHint, config.default);
   els.defaultOutline.checked = config.default.hoverOutline !== false;
 
   if (host) {
@@ -1121,6 +1206,7 @@ function populateForm(els, config, host) {
   }
 
   refreshSiteUiState(els);
+  syncHoverBounds(els);
   updateValueLabels(els);
   updateToggleLabel(els);
   applyPreview(els);

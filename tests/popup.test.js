@@ -90,9 +90,9 @@ function makeEnv(storedConfig, opts = {}) {
     'globalEnabled', 'siteActive', 'defaultEven', 'defaultHover',
     'defaultEvenValue', 'defaultHoverValue', 'siteEnabled', 'siteEven',
     'siteHover', 'siteEvenValue', 'siteHoverValue', 'defaultOutline',
-    'siteOutline', 'siteLabel', 'preview', 'previewStatus', 'toggleSite',
-    'resetSite', 'exportConfig', 'importConfig', 'importFile', 'resetAll',
-    'status',
+    'siteOutline', 'defaultHoverHint', 'siteHoverHint', 'siteLabel', 'preview',
+    'previewStatus', 'toggleSite', 'resetSite', 'exportConfig', 'importConfig',
+    'importFile', 'resetAll', 'status',
   ];
   const elements = new Map();
   for (const id of ids) {
@@ -402,6 +402,198 @@ test('toggling the global checkbox saves with globalEnabled false', async () => 
 
   assert.equal(env.setCalls[0][STORAGE_KEY].globalEnabled, false);
   assert.equal(env.getEl('status').textContent, 'Saved');
+});
+
+// ---------------------------------------------------------------------------
+// Hover range floor
+//
+// The runtime never applies a hover tint weaker than evenMix + 4, so the
+// native range `min` must track that floor. Otherwise a drag below the floor
+// is silently clamped on the next debounced save and the thumb snaps back
+// under the user's finger.
+// ---------------------------------------------------------------------------
+
+test('the default hover range min tracks the even mix floor', async () => {
+  const env = await loadPopup(undefined);
+
+  assert.equal(env.getEl('defaultHover').min, '12');
+  assert.equal(env.getEl('defaultHoverHint').textContent,
+    'Hover tint floor: 12% (even-row tint plus 4 percentage points).');
+});
+
+test('the per-site hover range min tracks the site even mix floor', async () => {
+  const env = await loadPopup({
+    sites: { 'github.com': { enabled: true, evenMix: 20, hoverMix: 24 } },
+  });
+
+  assert.equal(env.getEl('siteEven').value, '20');
+  assert.equal(env.getEl('siteHover').min, '24');
+  assert.equal(env.getEl('siteHoverHint').textContent,
+    'Hover tint floor: 24% (even-row tint plus 4 percentage points).');
+});
+
+test('raising the even mix raises the hover floor and clamps the value', async () => {
+  const env = await loadPopup(undefined);
+  const even = env.getEl('defaultEven');
+  const hover = env.getEl('defaultHover');
+
+  even.value = '20';
+  await fire(env, 'defaultEven', 'input');
+
+  assert.equal(hover.min, '24');
+  assert.equal(hover.value, '24', 'a value below the new floor is clamped');
+  assert.equal(env.getEl('defaultHoverValue').textContent, '24');
+  assert.equal(env.setCalls.at(-1)[STORAGE_KEY].default.hoverMix, 24);
+});
+
+test('lowering the even mix lowers the hover floor without moving the value', async () => {
+  const env = await loadPopup({ default: { evenMix: 20, hoverMix: 30 } });
+  const even = env.getEl('defaultEven');
+  const hover = env.getEl('defaultHover');
+
+  even.value = '10';
+  await fire(env, 'defaultEven', 'input');
+
+  assert.equal(hover.min, '14');
+  assert.equal(hover.value, '30', 'the user value is above the floor and stays put');
+});
+
+test('the hover floor is clamped to the 0-40 range at both ends', async () => {
+  const env = await loadPopup(undefined);
+  const even = env.getEl('defaultEven');
+  const hover = env.getEl('defaultHover');
+
+  even.value = '0';
+  await fire(env, 'defaultEven', 'input');
+  assert.equal(hover.min, '4');
+
+  even.value = '99';
+  await fire(env, 'defaultEven', 'input');
+  assert.equal(hover.min, '34');
+  assert.equal(env.setCalls.at(-1)[STORAGE_KEY].default.evenMix, 30);
+  assert.equal(env.setCalls.at(-1)[STORAGE_KEY].default.hoverMix, 34);
+  assert.equal(env.getEl('defaultEvenValue').textContent, '30',
+    'the reflected save normalizes the out-of-range even mix');
+});
+
+test('an inherited override sets the site hover floor from the parent preset', async () => {
+  const env = await loadPopup(
+    { sites: { 'github.com': { enabled: true, evenMix: 25, hoverMix: 29 } } },
+    { tabUrl: 'https://sub.github.com/' },
+  );
+
+  assert.equal(env.getEl('siteEnabled').checked, false, 'inherited is display-only');
+  assert.equal(env.getEl('siteEven').value, '25');
+  assert.equal(env.getEl('siteHover').value, '29');
+  assert.equal(env.getEl('siteHover').min, '29');
+});
+
+test('a disabled site override still shows the resolved hover floor', async () => {
+  const env = await loadPopup({
+    sites: { 'github.com': { enabled: true, evenMix: 20, hoverMix: 24 } },
+  });
+
+  env.getEl('siteEnabled').checked = false;
+  await fire(env, 'siteEnabled', 'change');
+
+  assert.equal(env.getEl('siteHover').disabled, true);
+  assert.equal(env.getEl('siteHover').min, '12', 'falls back to the default preset floor');
+  assert.equal(env.getEl('siteHover').value, '16');
+});
+
+test('the hover floor updates synchronously, before the debounced save', async () => {
+  const env = await loadPopup(undefined);
+  const even = env.getEl('defaultEven');
+  const hover = env.getEl('defaultHover');
+
+  even.value = '15';
+  dispatchRaw(env, 'defaultEven', 'input');
+
+  assert.equal(env.setCalls.length, 0, 'no write yet');
+  assert.equal(hover.min, '19');
+  assert.equal(hover.value, '19', 'clamped on the input event, not after the save');
+  assert.equal(env.getEl('defaultHoverValue').textContent, '19');
+
+  await settleSave(env);
+});
+
+test('a drag below the floor does not snap back after the save reflects', async () => {
+  const env = await loadPopup(undefined);
+  const hover = env.getEl('defaultHover');
+
+  // User drags to 5; the floor is 12, so the form clamps to 12 immediately.
+  hover.value = '5';
+  dispatchRaw(env, 'defaultHover', 'input');
+  assert.equal(hover.value, '12');
+
+  await settleSave(env);
+
+  assert.equal(env.setCalls.length, 1);
+  assert.equal(env.setCalls[0][STORAGE_KEY].default.hoverMix, 12);
+  assert.equal(hover.value, '12', 'the reflected save matches the already-clamped form');
+
+  // The user resumes dragging to 3, still below the floor. The reflected save
+  // must not rewrite the thumb a second time.
+  hover.value = '3';
+  dispatchRaw(env, 'defaultHover', 'input');
+  assert.equal(hover.value, '12');
+  await settleSave(env);
+
+  assert.equal(env.setCalls.length, 1, 'identical floored snapshot is not re-written');
+  assert.equal(hover.value, '12', 'no snapback write after the async save');
+});
+
+test('reset all restores the default hover floor and hint', async () => {
+  const env = await loadPopup({ default: { evenMix: 25, hoverMix: 29 } });
+  const hover = env.getEl('defaultHover');
+  let value = hover.value;
+  // Emulate the native range setter's immediate clamp against the current min.
+  Object.defineProperty(hover, 'value', {
+    get: () => value,
+    set(next) { value = String(Math.max(Number(next), Number(hover.min))); },
+  });
+
+  env.getEl('resetAll').click();
+  await flush();
+
+  assert.equal(hover.min, '12');
+  assert.equal(hover.value, '16', 'the previous minimum must not clamp the reset value');
+  assert.equal(env.getEl('defaultHoverHint').textContent,
+    'Hover tint floor: 12% (even-row tint plus 4 percentage points).');
+  assert.equal(env.getEl('siteHover').min, '12');
+});
+
+test('importing a config updates the hover floors', async () => {
+  const env = await loadPopup(undefined);
+
+  env.getEl('importFile').files = [{
+    text: async () => JSON.stringify({
+      globalEnabled: true,
+      default: { evenMix: 18, hoverMix: 22 },
+      sites: {},
+    }),
+  }];
+  await fire(env, 'importFile', 'change');
+
+  assert.equal(env.getEl('defaultEven').value, '18');
+  assert.equal(env.getEl('defaultHover').min, '22');
+  assert.equal(env.getEl('defaultHover').value, '22');
+  assert.equal(env.getEl('defaultHoverHint').textContent,
+    'Hover tint floor: 22% (even-row tint plus 4 percentage points).');
+});
+
+test('the one-click site toggle reseeds the hover floor from its preset', async () => {
+  const env = await loadPopup({
+    sites: { 'github.com': { enabled: true, evenMix: 25, hoverMix: 29 } },
+  });
+
+  env.getEl('toggleSite').click();
+  await flush();
+  await settleSave(env);
+
+  assert.equal(env.getEl('siteEven').value, '25');
+  assert.equal(env.getEl('siteHover').value, '29');
+  assert.equal(env.getEl('siteHover').min, '29');
 });
 
 test('setStatus schedules a timer that clears the status after 900ms', async () => {
