@@ -36,18 +36,23 @@ test('exports the full ZSConfig namespace', () => {
   for (const key of [
     'STORAGE_KEY',
     'DEFAULT_PRESET',
+    'HOVER_FLOOR_OFFSET',
     'clamp',
+    'hoverFloor',
     'normalizePreset',
     'normalizeSiteOverride',
     'normalizeConfig',
+    'getHostCandidates',
     'resolveSiteOverride',
   ]) {
     assert.ok(key in cfg, `ZSConfig must export ${key}`);
   }
   assert.equal(typeof cfg.clamp, 'function');
+  assert.equal(typeof cfg.hoverFloor, 'function');
   assert.equal(typeof cfg.normalizePreset, 'function');
   assert.equal(typeof cfg.normalizeSiteOverride, 'function');
   assert.equal(typeof cfg.normalizeConfig, 'function');
+  assert.equal(typeof cfg.getHostCandidates, 'function');
   assert.equal(typeof cfg.resolveSiteOverride, 'function');
 });
 
@@ -137,6 +142,91 @@ test('normalizePreset enforces the hover invariant hoverMix >= evenMix + 4', () 
     const r = cfg.normalizePreset({ evenMix, hoverMix: 0 });
     assert.ok(r.hoverMix >= r.evenMix + 4, `hoverMix must exceed evenMix + 4 (evenMix=${evenMix})`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Whole-percentage normalization
+//
+// The popup renders each mix as a native range control with step="1". A
+// fractional value such as an imported evenMix of 8.5 is sanitized by the
+// browser to 9 and rendered as such, but storage and content.js would still
+// hold 8.5. Rounding at this chokepoint keeps the persisted config and the
+// rendered control in agreement. hoverFloor must agree with normalizePreset
+// for every input the popup can produce.
+// ---------------------------------------------------------------------------
+
+test('normalizePreset rounds fractional mixes to whole percentages', () => {
+  // The popup would render 9 while storage kept 8.5.
+  assert.equal(cfg.normalizePreset({ evenMix: 8.5 }).evenMix, 9);
+  assert.equal(cfg.normalizePreset({ evenMix: 8.4 }).evenMix, 8);
+  assert.equal(cfg.normalizePreset({ hoverMix: 19.6 }).hoverMix, 20);
+  assert.equal(cfg.normalizePreset({ hoverMix: 19.4 }).hoverMix, 19);
+});
+
+test('normalizePreset returns whole numbers for every in-range input', () => {
+  for (let evenMix = 0; evenMix <= 30; evenMix += 1) {
+    for (const hoverMix of [0, 12, 19, 27, 40]) {
+      const out = cfg.normalizePreset({ evenMix, hoverMix });
+      assert.ok(Number.isInteger(out.evenMix), `evenMix not integer for ${evenMix}`);
+      assert.ok(Number.isInteger(out.hoverMix), `hoverMix not integer for ${evenMix}/${hoverMix}`);
+      assert.ok(out.hoverMix >= out.evenMix + 4, `invariant broken at ${evenMix}/${hoverMix}`);
+    }
+  }
+});
+
+test('normalizePreset rounds a fractional import value from a numeric string', () => {
+  // validateImportedConfig accepts any finite number, including "8.5".
+  const out = cfg.normalizePreset({ evenMix: '8.5', hoverMix: '19.5' });
+  assert.equal(out.evenMix, 9);
+  assert.equal(out.hoverMix, 20);
+});
+
+test('hoverFloor agrees with normalizePreset for every input class', () => {
+  // The docstring promises the popup's native range `min` can never disagree
+  // with what gets persisted. Verify across the input classes popup.js can
+  // produce, including the nullish and non-finite cases that previously
+  // diverged (hoverFloor(null)=4 vs normalizePreset floor=12).
+  const inputs = [
+    0, 1, 8, 30, 31, 99, -1, -5,
+    '0', '8', '30', '99', 'abc', '', '   ', '1e400', '8.5',
+    null, undefined, NaN, Infinity, -Infinity, true, false, {}, [],
+  ];
+
+  for (const input of inputs) {
+    const normalized = cfg.normalizePreset({ evenMix: input }).evenMix;
+    const floor = cfg.hoverFloor(normalized);
+    assert.equal(
+      cfg.hoverFloor(input),
+      floor,
+      `hoverFloor diverged for input ${String(input)} (normalized evenMix ${normalized})`,
+    );
+  }
+});
+
+test('hoverFloor falls back to the default evenMix for nullish and nonfinite input', () => {
+  const fallbackFloor = cfg.hoverFloor(cfg.DEFAULT_PRESET.evenMix); // 8 + 4 = 12
+
+  for (const input of [null, undefined, NaN, Infinity, -Infinity, 'abc']) {
+    assert.equal(cfg.hoverFloor(input), fallbackFloor, `no default fallback for ${String(input)}`);
+  }
+});
+
+test('hoverFloor coerces whitespace-only strings to zero like Number()', () => {
+  // Number('   ') is 0 and finite, so it is a real zero rather than a
+  // missing value. The popup's import validator rejects whitespace-only
+  // strings upstream; this is the permissive runtime path.
+  assert.equal(cfg.hoverFloor('   '), 4);
+  assert.equal(cfg.hoverFloor(''), 4);
+  assert.equal(cfg.normalizePreset({ evenMix: '   ' }).evenMix, 0);
+});
+
+test('hoverFloor stays on the integer grid', () => {
+  for (let evenMix = 0; evenMix <= 40; evenMix += 1) {
+    assert.ok(Number.isInteger(cfg.hoverFloor(evenMix)), `fractional floor at ${evenMix}`);
+  }
+  // Fractional input must not produce a fractional floor either.
+  assert.equal(cfg.hoverFloor(8.5), 13);
+  assert.equal(cfg.hoverFloor('19.5'), 24);
 });
 
 test('normalizePreset hoverOutline is true unless explicitly false', () => {

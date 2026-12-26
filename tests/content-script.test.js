@@ -41,6 +41,7 @@ const LANDMARK_SELECTOR = 'main, [role="main"]';
 function makeRoot() {
   const props = new Map();
   return {
+    nodeType: 1,
     dataset: {},
     style: {
       props,
@@ -118,7 +119,7 @@ function makeFakeTable(bgColor, opts = {}) {
   };
   table.bgColor = bgColor;
   table.nestedBgColor = opts.nestedBgColor ?? null;
-  const panel = opts.panelBg ? { bgColor: opts.panelBg, parentElement: table } : null;
+  const panel = opts.panelBg ? { nodeType: 1, bgColor: opts.panelBg, parentElement: table } : null;
   table.panel = panel;
   table.parentElement = panel;
   table.addOwnRow = (rowOpts = {}) => {
@@ -127,6 +128,7 @@ function makeFakeTable(bgColor, opts = {}) {
     if (!tbody) {
       tbody = {
         nodeName: 'TBODY',
+        nodeType: 1,
         parentElement: panel ?? table,
         bgColor: 'rgba(0, 0, 0, 0)',
         attrs: new Map(),
@@ -146,6 +148,7 @@ function makeFakeTable(bgColor, opts = {}) {
     }
     const row = {
       nodeName: 'TR',
+      nodeType: 1,
       table,
       tbody,
       parentElement: tbody,
@@ -232,12 +235,37 @@ function makeEnv(storedConfig, opts = {}) {
   env.mutationObservers = [];
   env.domListeners = [];
   env.mainQueries = [];
+  // `getComputedStyle` is a Window method; the real Document does not expose
+  // it. The mock mirrors that: content.js must resolve it from
+  // document.defaultView and call it with the window as receiver.
+  env.styleCalls = [];
+  const fakeWindow = {
+    getComputedStyle(el) {
+      env.styleCalls.push(el);
+      // Rows carry their color via `.table`; panel nodes carry it directly.
+      const bg = el?.bgColor ?? el?.table?.bgColor ?? 'rgba(0, 0, 0, 0)';
+      // Todo 007 visibility modeling: the hidden attribute, an inline
+      // display:none, and a class-based display:none all map to computed
+      // display:none, which is the only signal the runtime consults.
+      let display = '';
+      if (el?.hidden) {
+        display = 'none';
+      } else if (el?.inlineDisplay) {
+        display = el.inlineDisplay;
+      } else if (typeof el?.className === 'string' && el.className.split(/\s+/).includes('zs-hidden')) {
+        display = 'none';
+      }
+      return { backgroundColor: bg, display };
+    },
+  };
+  env.fakeWindow = fakeWindow;
   const fakeBody = opts.body === null ? null : (opts.body ?? { dataset: {}, style: { props: new Map() } });
   env.document_body = fakeBody;
   globalThis.document = {
     documentElement: root,
     body: fakeBody,
     readyState: 'complete',
+    defaultView: fakeWindow,
     querySelectorAll(sel) {
       env.queries.push(sel);
       if (env.tables && sel === SURFACE_SELECTOR) {
@@ -256,22 +284,6 @@ function makeEnv(storedConfig, opts = {}) {
         return env.currentMain; // null models "main not present"
       }
       return null;
-    },
-    getComputedStyle(el) {
-      // Rows carry their color via `.table`; panel nodes carry it directly.
-      const bg = el?.bgColor ?? el?.table?.bgColor ?? 'rgba(0, 0, 0, 0)';
-      // Todo 007 visibility modeling: the hidden attribute, an inline
-      // display:none, and a class-based display:none all map to computed
-      // display:none, which is the only signal the runtime consults.
-      let display = '';
-      if (el?.hidden) {
-        display = 'none';
-      } else if (el?.inlineDisplay) {
-        display = el.inlineDisplay;
-      } else if (typeof el?.className === 'string' && el.className.split(/\s+/).includes('zs-hidden')) {
-        display = 'none';
-      }
-      return { backgroundColor: bg, display };
     },
     addEventListener(type, fn, options) {
       env.domListeners.push({ type, fn, once: options?.once === true });
@@ -725,14 +737,16 @@ test('fixture default white card: transparent rows sample the card as light', as
 test('nearestOpaqueBackground walks ancestors and stops at first opaque layer', () => {
   const { nearestOpaqueBackground } = require(contentExports());
   const doc = {
-    getComputedStyle(el) {
-      return { backgroundColor: el.bgColor ?? 'rgba(0, 0, 0, 0)' };
+    defaultView: {
+      getComputedStyle(el) {
+        return { backgroundColor: el.bgColor ?? 'rgba(0, 0, 0, 0)' };
+      },
     },
   };
   // row (transparent) -> wrapper (translucent) -> panel (opaque dark)
-  const panel = { bgColor: 'rgb(10, 10, 10)' };
-  const wrapper = { bgColor: 'rgba(255, 255, 255, 0.4)', parentElement: panel };
-  const row = { bgColor: 'rgba(0, 0, 0, 0)', parentElement: wrapper };
+  const panel = { nodeType: 1, bgColor: 'rgb(10, 10, 10)' };
+  const wrapper = { nodeType: 1, bgColor: 'rgba(255, 255, 255, 0.4)', parentElement: panel };
+  const row = { nodeType: 1, bgColor: 'rgba(0, 0, 0, 0)', parentElement: wrapper };
 
   const found = nearestOpaqueBackground(doc, row);
   assert.deepEqual(found, { r: 10, g: 10, b: 10, a: 1 });
@@ -741,12 +755,128 @@ test('nearestOpaqueBackground walks ancestors and stops at first opaque layer', 
 test('nearestOpaqueBackground returns null when no opaque ancestor exists', () => {
   const { nearestOpaqueBackground } = require(contentExports());
   const doc = {
-    getComputedStyle(el) {
-      return { backgroundColor: el.bgColor ?? 'rgba(0, 0, 0, 0)' };
+    defaultView: {
+      getComputedStyle(el) {
+        return { backgroundColor: el.bgColor ?? 'rgba(0, 0, 0, 0)' };
+      },
     },
   };
-  const row = { bgColor: 'rgba(0, 0, 0, 0)' };
+  const row = { nodeType: 1, bgColor: 'rgba(0, 0, 0, 0)' };
   assert.equal(nearestOpaqueBackground(doc, row), null);
+});
+
+test('nearestOpaqueBackground stops at the Document node and never styles it', () => {
+  // getComputedStyle accepts Elements only. The walk must stop at the root
+  // element instead of reaching Document (nodeType 9), which would throw in
+  // a real browser.
+  const { nearestOpaqueBackground } = require(contentExports());
+  const styled = [];
+  const doc = {
+    defaultView: {
+      getComputedStyle(el) {
+        styled.push(el);
+        return { backgroundColor: 'rgba(0, 0, 0, 0)' };
+      },
+    },
+  };
+  const root = { nodeType: 1, bgColor: 'rgba(0, 0, 0, 0)' };
+  const documentNode = { nodeType: 9, parentElement: null, parentNode: null };
+  root.parentElement = null;
+  root.parentNode = documentNode;
+  const row = { nodeType: 1, bgColor: 'rgba(0, 0, 0, 0)', parentElement: root };
+
+  assert.equal(nearestOpaqueBackground(doc, row), null);
+  assert.ok(styled.includes(root), 'root element must be sampled');
+  assert.ok(!styled.includes(documentNode), 'Document node must never be styled');
+});
+
+test('nearestOpaqueBackground returns null when the window cannot compute styles', () => {
+  // No defaultView (headless harness / detached document): the sampler must
+  // fall back to the stylesheet default rather than throw or guess.
+  const { nearestOpaqueBackground } = require(contentExports());
+  const row = { nodeType: 1, bgColor: 'rgb(10, 10, 10)' };
+  assert.equal(nearestOpaqueBackground({ defaultView: null }, row), null);
+  assert.equal(nearestOpaqueBackground(undefined, row), null);
+});
+
+// --- Computed-style resolution (regression: document.getComputedStyle) ---
+
+test('computedStyleOf resolves from document.defaultView with the window as receiver', () => {
+  const { computedStyleOf } = require(contentExports());
+  let receiver = null;
+  const win = {
+    getComputedStyle(el) {
+      receiver = this;
+      return { backgroundColor: 'rgb(1, 2, 3)' };
+    },
+  };
+  const node = { nodeType: 1 };
+  const out = computedStyleOf({ defaultView: win }, node);
+  assert.equal(receiver, win, 'getComputedStyle must be invoked with the window as receiver');
+  assert.deepEqual(out, { backgroundColor: 'rgb(1, 2, 3)' });
+});
+
+test('computedStyleOf returns undefined when no window is available', () => {
+  const { computedStyleOf } = require(contentExports());
+  assert.equal(computedStyleOf({}, { nodeType: 1 }), undefined);
+  assert.equal(computedStyleOf(undefined, { nodeType: 1 }), undefined);
+  assert.equal(computedStyleOf({ defaultView: { getComputedStyle() {} } }, null), undefined);
+});
+
+test('canComputeStyles mirrors the real browser capability check', () => {
+  const { canComputeStyles } = require(contentExports());
+  assert.equal(canComputeStyles({ defaultView: { getComputedStyle() {} } }), true);
+  assert.equal(canComputeStyles({}), false);
+  assert.equal(canComputeStyles(undefined), false);
+  assert.equal(canComputeStyles({ defaultView: null }), false);
+});
+
+test('parity engine runs when the document exposes defaultView.getComputedStyle', async () => {
+  // Regression: content.js previously gated on `doc.getComputedStyle`, which
+  // Document never exposed, so computeTableParity returned early and no row
+  // ever received a data-zs-parity marker. The mock now matches the browser.
+  const table = makeFakeTable('rgba(0, 0, 0, 0)', { rows: 4 });
+  const env = await loadContentScript(undefined, { tables: [table] });
+  assert.ok(env.styleCalls.length > 0, 'the window mock must have been consulted');
+  const parities = table.ownRows.map((r) => r.attrs.get('data-zs-parity'));
+  assert.deepEqual(parities, ['odd', 'even', 'odd', 'even']);
+});
+
+test('late-discovered empty table is sampled once rows appear', async () => {
+  // A table discovered before its rows exist must not be marked as sampled;
+  // the first parity recompute with rows present resamples its surface.
+  const table = makeFakeTable('rgb(20, 24, 31)', { rows: 0 });
+  const env = await loadContentScript(undefined, { tables: [table] });
+  assert.equal(table.props.get('--zs-tint'), undefined, 'empty table is not tinted yet');
+
+  table.addOwnRow();
+  env.mod.computeTableParity(globalThis.document, table);
+  await flush();
+  assert.equal(table.props.get('--zs-tint'), 'rgb(255, 255, 255)',
+    'the table must be resampled once it has rows');
+});
+
+test('refreshSurfaceTints resamples the polarity on every sweep', async () => {
+  // The per-table `tintSampled` flag only suppresses redundant sampling in
+  // computeTableParity; a theme sweep always re-reads the surface so a stale
+  // polarity is never reused.
+  const table = makeFakeTable('rgb(250, 250, 250)');
+  const env = await loadContentScript(undefined, { tables: [table] });
+  assert.equal(table.props.get('--zs-tint'), 'rgb(0, 0, 0)');
+
+  // Flip the surface color the way a theme change would, then refresh.
+  table.ownRows[0].bgColor = 'rgb(20, 24, 31)';
+  env.mod.refreshSurfaceTints();
+  assert.equal(table.props.get('--zs-tint'), 'rgb(255, 255, 255)',
+    'a theme change must resample the polarity, not reuse the stale tint');
+
+  table.ownRows.length = 0;
+  env.mod.refreshSurfaceTints();
+  assert.equal(table.props.has('--zs-tint'), false);
+  table.addOwnRow();
+  env.mod.computeTableParity(globalThis.document, table);
+  assert.equal(table.props.get('--zs-tint'), 'rgb(0, 0, 0)',
+    'a table emptied during a theme change must be sampled when repopulated');
 });
 
 // --- Nested table ownership (review fix 1) ---
@@ -1745,11 +1875,14 @@ test('near-threshold alternation is rejected (delta < 16)', () => {
   for (let i = 0; i < 6; i += 1) {
     group.push({
       parentElement: null,
+      nodeType: 1,
       bgColor: i % 2 === 0 ? 'rgb(246, 248, 250)' : 'rgb(250, 250, 250)',
     });
   }
   const doc = {
-    getComputedStyle: (el) => ({ backgroundColor: el.bgColor ?? 'rgba(0, 0, 0, 0)' }),
+    defaultView: {
+      getComputedStyle: (el) => ({ backgroundColor: el.bgColor ?? 'rgba(0, 0, 0, 0)' }),
+    },
   };
   assert.equal(detectNativeStripes(doc, group), false,
     'subtle alternation below the documented threshold must not be marked');
@@ -1762,11 +1895,14 @@ test('at-threshold alternation is accepted (delta >= 16)', () => {
   for (let i = 0; i < 6; i += 1) {
     group.push({
       parentElement: null,
+      nodeType: 1,
       bgColor: i % 2 === 0 ? 'rgb(246, 248, 250)' : 'rgb(230, 248, 250)',
     });
   }
   const doc = {
-    getComputedStyle: (el) => ({ backgroundColor: el.bgColor ?? 'rgba(0, 0, 0, 0)' }),
+    defaultView: {
+      getComputedStyle: (el) => ({ backgroundColor: el.bgColor ?? 'rgba(0, 0, 0, 0)' }),
+    },
   };
   assert.equal(detectNativeStripes(doc, group), true,
     'alternation at the documented threshold must be marked');

@@ -5,6 +5,11 @@ fixture (`tests/fixtures/table-rendering/index.html`, which
 links the real `content.css`) in real Chrome and Firefox engines and asserts
 computed styles against the extension's documented rendering contract.
 
+Before the interactive fixture, each engine loads `runtime.html` with the
+real `shared/config.js`, `content.js` and `content.css`. Only extension storage
+is simulated. This preflight requires a gradient on the second visible row
+after a hidden row. It runs separately from the fixture assertion counts.
+
 This is **opt-in**: it is not part of `npm test` and is never run by CI or the
 release pipeline unless invoked explicitly. It exists to catch rendering
 regressions that mocked-DOM unit tests cannot see.
@@ -174,20 +179,43 @@ between runs.
 Recorded at the start of every run:
 
 ```
-Node v22.23.4
+Node v24.24.0
 Chrome Google Chrome 159.0.8154.112
 Firefox Mozilla Firefox 162.0.2
 geckodriver geckodriver 0.36.0 (a3d508507022 2025-02-24 15:57 +0000)
 ```
 
-Last validated: both engines reported **152 pass, 0 fail** (Chrome and
-Firefox), with the Firefox pointer-hover limitation noted above. The
+Both engines passed the content script preflight and reported **152 pass,
+0 fail** for the interactive fixture. The
 fixture-integrity guard passed for both engines (147 per-snapshot evaluations
 plus 5 cross-snapshot/state assertions).
 
-> geckodriver was not on PATH during this validation; it was provided via
-> `GECKODRIVER_PATH=/tmp/kilo2/geckodriver`. A Chrome-only run needs no
-> geckodriver.
+> Set `GECKODRIVER_PATH` if geckodriver is not on `PATH`. A Chrome-only run
+> needs no geckodriver.
+
+## Installed extension smoke test
+
+The fixture assigns its own row markers, so passing the fixture checks does
+not prove that the packaged content script works. Before submitting either
+build, load it in a clean browser profile (see the [README](../README.md#for-maintainers)).
+Serve this plain HTML over local HTTP, without the fixture or any scripts:
+
+```html
+<!doctype html>
+<main>
+  <table><tbody>
+    <tr><td>First</td></tr>
+    <tr><td>Second</td></tr>
+    <tr><td>Third</td></tr>
+  </tbody></table>
+</main>
+```
+
+With site access enabled, the second row should have `data-zs-parity="even"`
+and a gradient background. Hide the second row with `display: none` in the
+inspector and verify that the stripe moves to the third row. Toggle the
+extension off and on from the popup and verify that the stripes disappear
+and return without a reload. Repeat on Android when validating mobile support.
 
 ## Firefox Android smoke test
 
@@ -195,9 +223,8 @@ Manual smoke test performed 2026-12-25 in Fennec F-Droid on a Pixel 10 Pro
 (Android 17 / API 37, Fennec `org.mozilla.fennec_fdroid` 162.0.1), with the
 fixture served from the repository over a local HTTP server. The fixture is
 self-contained and mirrors the extension's rendering logic; do not install the
-extension into Fennec for this fixture check. The extension's asynchronous
-stored-config gate can clear the fixture's own simulated styles, making them
-appear briefly and then disappear.
+extension into Fennec for this fixture check. Both write to the same DOM
+attributes and style properties.
 
 After stopping the temporary add-on and reopening the fixture standalone,
 observed: the light-theme ordinary table retained alternating stripes after
@@ -206,13 +233,11 @@ normally. The fixture's Dark theme control also remains available. However, the
 page appeared dark while its control showed Light, indicating Fennec-level or
 another extension's forced-dark rendering. The source of that darkening was not
 identified, so theme colors and semantic-cue parity on Android are not claimed
-as verified. The earlier apparent stripe disappearance was caused by testing
-the fixture with the add-on injected; do not use that run as evidence.
+as verified. Stripes appeared to disappear with the add-on injected. That
+run did not isolate the cause or verify the installed extension.
 
 Keyboard navigation and focus departure were not exercised because no hardware
-keyboard was attached. Captured standalone screenshots are retained outside the
-repository under `/tmp/kilo2/` during this validation session
-(`fennec-fixture-no-addon.png` and `fennec-fixture-clean-rows.png`).
+keyboard was attached.
 
 ### Manual smoke checklist (Firefox for Android)
 

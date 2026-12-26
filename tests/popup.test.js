@@ -967,6 +967,7 @@ test('the toggle updates the preview immediately for disable and re-enable', asy
   assert.equal(env.getEl('preview').dataset.previewState, 'active');
   assert.equal(env.getEl('previewStatus').textContent, 'Previewing github.com');
   assert.equal(env.getEl('preview').style.properties['--pv-even-mix'], '20%');
+  await settleSave(env);
 });
 
 test('repeated toggle clicks are deterministic and coalesce into one write', async () => {
@@ -1520,6 +1521,74 @@ test('external import invalidates the previous save snapshot', async () => {
   assert.equal(env.setCalls[2][STORAGE_KEY].default.evenMix, 15);
 });
 
+test('a slider edit during an in-flight import write cannot restore the pre-import config', async () => {
+  // The verified race: the import's storage write is delayed (gated below) and
+  // a slider drag lands during that window. Without the commit lock the stale
+  // debounce timer fires after the import write and restores the pre-import
+  // globalEnabled, even though the popup shows the imported value.
+  const env = await loadPopup({ globalEnabled: true });
+  env.gateSetRemaining = 1;
+
+  const file = { text: async () => JSON.stringify({ globalEnabled: false }) };
+  env.getEl('importFile').files = [file];
+
+  const importPromise = dispatchRaw(env, 'importFile', 'change');
+  await flush();
+  assert.equal(env.gatedSets.length, 1, 'the import write is in flight');
+  assert.equal(
+    globalThis.document.body.inert,
+    true,
+    'the commit lock must be active while the import write is pending',
+  );
+
+  // The user drags a control while the import write is delayed. The form still
+  // shows the pre-import state, so this is exactly the stale snapshot that must
+  // not reach storage.
+  env.getEl('globalEnabled').checked = true;
+  env.getEl('defaultEven').value = '23';
+  dispatchRaw(env, 'globalEnabled', 'change');
+  dispatchRaw(env, 'defaultEven', 'input');
+  await flush();
+
+  env.releaseSets();
+  await importPromise;
+  await flush();
+  await settleSave(env);
+
+  assert.equal(
+    env.setCalls.length,
+    1,
+    'the suppressed edit must not produce a second write over the import',
+  );
+  assert.equal(env.setCalls[0][STORAGE_KEY].globalEnabled, false);
+  assert.equal(
+    globalThis.document.body.inert,
+    false,
+    'the commit lock must be released once the import commits',
+  );
+});
+
+test('a delayed file read cannot start a second commit during reset', async () => {
+  const env = await loadPopup(undefined);
+  let finishRead;
+  env.getEl('importFile').files = [{
+    text: () => new Promise(resolve => { finishRead = resolve; }),
+  }];
+  const importing = dispatchRaw(env, 'importFile', 'change');
+  await flush();
+  env.gateSetRemaining = 1;
+  const resetting = dispatchRaw(env, 'resetAll', 'click');
+  await flush();
+  finishRead('{"globalEnabled":false}');
+  await importing;
+  assert.equal(env.setCalls.length, 1);
+  assert.equal(document.body.inert, true);
+  assert.match(env.getEl('status').textContent, /Try again/);
+  env.releaseSets();
+  await resetting;
+  assert.equal(document.body.inert, false);
+});
+
 test('import of invalid JSON shows the failure status without writing', async () => {
   const env = await loadPopup(undefined);
   const file = { text: async () => '{not json' };
@@ -2059,6 +2128,46 @@ test('a failed reset-all write reports the storage failure', async () => {
   assert.equal(env.getEl('status').textContent, 'Could not save settings');
 });
 
+test('a failed import write releases the commit lock so later edits save again', async () => {
+  // The lock is released in `finally`, not only on success: a failed commit
+  // must not leave the popup unable to persist anything ever again.
+  const env = await loadPopup(undefined, { failSet: true, lastError: 'quota exceeded' });
+  const file = { text: async () => JSON.stringify({ globalEnabled: false }) };
+  env.getEl('importFile').files = [file];
+
+  await fire(env, 'importFile', 'change');
+
+  assert.equal(env.getEl('status').textContent, 'Could not save settings');
+  assert.ok(!globalThis.document.body.inert, 'the failed commit must release the lock');
+
+  env.failSet = false;
+  env.lastError = null;
+  const el = env.getEl('defaultEven');
+  el.value = '15';
+  await fire(env, 'defaultEven', 'input');
+
+  assert.equal(env.getEl('status').textContent, 'Saved');
+  assert.equal(env.setCalls.at(-1)[STORAGE_KEY].default.evenMix, 15);
+});
+
+test('a failed reset-all write releases the commit lock so later edits save again', async () => {
+  const env = await loadPopup(undefined, { failSet: true, lastError: 'quota exceeded' });
+  env.getEl('resetAll').click();
+  await flush();
+
+  assert.equal(env.getEl('status').textContent, 'Could not save settings');
+  assert.ok(!globalThis.document.body.inert, 'the failed commit must release the lock');
+
+  env.failSet = false;
+  env.lastError = null;
+  const el = env.getEl('defaultEven');
+  el.value = '12';
+  await fire(env, 'defaultEven', 'input');
+
+  assert.equal(env.getEl('status').textContent, 'Saved');
+  assert.equal(env.setCalls.at(-1)[STORAGE_KEY].default.evenMix, 12);
+});
+
 test('a failed export read reports the export failure', async () => {
   const env = await loadPopup(undefined);
   env.failGet = true;
@@ -2376,6 +2485,7 @@ test('preview updates on slider input before the debounced save lands', async ()
   assert.equal(env.getEl('preview').style.properties['--pv-even-mix'], '25%');
   assert.equal(env.getEl('previewStatus').textContent, 'Previewing default settings');
   assert.equal(env.setCalls.length, 0, 'preview must not trigger a storage write');
+  await flushPendingSave();
 });
 
 test('preview updates when the hover outline checkbox changes', async () => {
@@ -2386,6 +2496,7 @@ test('preview updates when the hover outline checkbox changes', async () => {
   assert.equal(env.getEl('preview').style.properties['--pv-outline-mix-odd'], '0%');
   assert.equal(env.getEl('preview').style.properties['--pv-outline-mix-even'], '0%');
   assert.ok(env.getEl('preview').attributes['aria-label'].includes('hover outline off'));
+  await settleSave(env);
 });
 
 test('preview aria label describes the effective preset', async () => {

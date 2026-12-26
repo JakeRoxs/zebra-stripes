@@ -596,6 +596,31 @@ function reportStorageError(els, error, message = "Could not save settings") {
 }
 
 // ---------------------------------------------------------------------------
+// Commit lock
+//
+// Import and reset are multi-step commits: a debounced slider save can fire
+// *after* the commit's storage write and restore the pre-commit form state,
+// silently reverting what the user just imported or reset. While a commit is
+// in flight the popup sets `document.body.inert` (blocking real interaction in
+// the browser) and `requestSave` drops any newly queued form state, so a stale
+// debounce timer can never land over the commit. Restored in `finally`.
+// ---------------------------------------------------------------------------
+
+function beginCommit(els) {
+  // A file read can finish while a reset is still committing.
+  if (document.body.inert) {
+    setStatus(els, "Settings are being updated. Try again shortly.");
+    return false;
+  }
+  document.body.inert = true;
+  return true;
+}
+
+function endCommit() {
+  document.body.inert = false;
+}
+
+// ---------------------------------------------------------------------------
 // Coalesced save pipeline
 //
 // Every input event records the latest form state and (re)arms a short
@@ -630,6 +655,13 @@ function reflectSavedState(els, state) {
 }
 
 function requestSave(els) {
+  // A commit (import/reset) is in flight: drop newly queued form state so a
+  // stale debounce timer cannot overwrite the committed config. Already-queued
+  // state is drained by the commit's own flush, not dropped here.
+  if (document.body.inert) {
+    return;
+  }
+
   pendingSave = getFormState(els);
 
   if (saveTimer) {
@@ -994,20 +1026,26 @@ async function importConfigFromFile(els, file) {
     return;
   }
 
+  // The commit lock starts here, after parsing: edits made while the file was
+  // being read are already queued and drained below, but once the import is
+  // validated no further form edit may queue a save that would fire over the
+  // write and restore the pre-import state.
+  if (!beginCommit(els)) return;
   try {
     // The file read may take long enough for another slider edit to arrive.
     // Drain that snapshot immediately before applying the imported config so
     // it cannot fire afterward and overwrite the import.
     await flushPendingSave();
     await writeConfig(importedConfig);
+
+    lastPersistedSnapshot = null;
+    populateForm(els, importedConfig, currentHost);
+    setStatus(els, "Imported settings");
   } catch (error) {
     reportStorageError(els, error);
-    return;
+  } finally {
+    endCommit();
   }
-
-  lastPersistedSnapshot = null;
-  populateForm(els, importedConfig, currentHost);
-  setStatus(els, "Imported settings");
 }
 
 async function resetSiteToDefault(els) {
@@ -1016,72 +1054,87 @@ async function resetSiteToDefault(els) {
     return;
   }
 
-  await flushPendingSave();
-
-  let config;
+  // The reset is a commit: lock it end to end (flush included) so a slider
+  // edit landing mid-reset cannot queue a stale save that fires afterward and
+  // restores the override the user just deleted.
+  if (!beginCommit(els)) return;
   try {
-    config = await readConfig();
-  } catch (error) {
-    reportStorageError(els, error);
-    return;
-  }
+    await flushPendingSave();
 
-  // Reset removes only an exact override for this host. Anything inherited
-  // from a parent domain is left alone; the resolver then re-resolves and the
-  // parent override becomes effective again.
-  const resolution = ZSConfig.resolveSiteOverride(config, currentHost);
-  if (!resolution?.exact) {
+    let config;
+    try {
+      config = await readConfig();
+    } catch (error) {
+      reportStorageError(els, error);
+      return;
+    }
+
+    // Reset removes only an exact override for this host. Anything inherited
+    // from a parent domain is left alone; the resolver then re-resolves and the
+    // parent override becomes effective again.
+    const resolution = ZSConfig.resolveSiteOverride(config, currentHost);
+    if (!resolution?.exact) {
+      currentConfig = config;
+      populateForm(els, config, currentHost);
+      setStatus(
+        els,
+        resolution
+          ? `Already inheriting from ${resolution.host}`
+          : "No override for this site",
+      );
+      return;
+    }
+
+    delete config.sites[currentHost];
+
+    try {
+      await writeConfig(config);
+    } catch (error) {
+      reportStorageError(els, error);
+      return;
+    }
+
     currentConfig = config;
+    lastPersistedSnapshot = null;
     populateForm(els, config, currentHost);
+    const inherited = ZSConfig.resolveSiteOverride(config, currentHost);
     setStatus(
       els,
-      resolution
-        ? `Already inheriting from ${resolution.host}`
-        : "No override for this site",
+      inherited
+        ? `Reset this site; inheriting from ${inherited.host}`
+        : "Reset this site to default",
     );
-    return;
+  } finally {
+    endCommit();
   }
-
-  delete config.sites[currentHost];
-
-  try {
-    await writeConfig(config);
-  } catch (error) {
-    reportStorageError(els, error);
-    return;
-  }
-
-  currentConfig = config;
-  lastPersistedSnapshot = null;
-  populateForm(els, config, currentHost);
-  const inherited = ZSConfig.resolveSiteOverride(config, currentHost);
-  setStatus(
-    els,
-    inherited
-      ? `Reset this site; inheriting from ${inherited.host}`
-      : "Reset this site to default",
-  );
 }
 
 async function resetAllSettings(els) {
-  await flushPendingSave();
-
-  const resetConfig = ZSConfig.normalizeConfig({
-    globalEnabled: true,
-    default: ZSConfig.DEFAULT_PRESET,
-    sites: {},
-  });
-
+  // Same commit lock as resetSiteToDefault and import: the reset must be the
+  // last write to land, not the first.
+  if (!beginCommit(els)) return;
   try {
-    await writeConfig(resetConfig);
-  } catch (error) {
-    reportStorageError(els, error);
-    return;
-  }
+    await flushPendingSave();
 
-  lastPersistedSnapshot = null;
-  populateForm(els, resetConfig, currentHost);
-  setStatus(els, "Reset all settings");
+    const resetConfig = ZSConfig.normalizeConfig({
+      globalEnabled: true,
+      default: ZSConfig.DEFAULT_PRESET,
+      sites: {},
+    });
+
+    try {
+      await writeConfig(resetConfig);
+    } catch (error) {
+      reportStorageError(els, error);
+      return;
+    }
+
+    lastPersistedSnapshot = null;
+    populateForm(els, resetConfig, currentHost);
+    setStatus(els, "Reset all settings");
+  } finally {
+    endCommit();
+  }
 }
 
 /**

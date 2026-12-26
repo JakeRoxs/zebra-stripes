@@ -852,6 +852,23 @@ async function runEngine(engine, args) {
   try {
     await driver.start();
     if (engine === 'firefox') await driver.createSession();
+    // The interactive fixture simulates parity. Check the actual content
+    // script separately so its browser API calls cannot regress unnoticed.
+    await driver.navigate(new URL('runtime.html', fixtureUrl()).href);
+    const striped = `(() => {
+      const error = document.documentElement.dataset.runtimeError;
+      if (error) throw new Error(error);
+      const row = document.getElementById('runtime-even');
+      return row?.dataset.zsParity === 'even' &&
+        getComputedStyle(row).backgroundImage.includes('gradient');
+    })()`;
+    let ready = false;
+    for (let attempt = 0; attempt < 30 && !ready; attempt++) {
+      await sleep(100);
+      ready = await driver.evaluate(striped);
+    }
+    if (!ready) fail(`${label}: content.js did not stripe the second visible row`);
+    process.stdout.write('  content script smoke test passed\n');
     await driver.navigate(fixtureUrl());
 
     // Screenshot helper (opt-in). Captures the page in its current state.

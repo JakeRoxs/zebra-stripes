@@ -139,19 +139,52 @@ function tintForLuminance(lum) {
  */
 const OPAQUE_ALPHA = 0.95;
 
+/** DOM node type for an element node (Node.ELEMENT_NODE). */
+const ELEMENT_NODE = 1;
+
+/**
+ * Computed style for one node, resolved from the document's window with the
+ * window as the receiver.
+ *
+ * `getComputedStyle` is a Window method — Document does not expose it — and
+ * it throws on anything that is not an Element. Every computed-style read in
+ * this script goes through here so the receiver and the Element-only contract
+ * are handled in one place. Returns `undefined` when no window is available
+ * (headless harnesses, detached documents), so callers fall back to their
+ * CSS-only paths instead of guessing.
+ */
+function computedStyleOf(doc, node) {
+  const win = doc?.defaultView;
+  if (!node || typeof win?.getComputedStyle !== 'function') {
+    return undefined;
+  }
+  return win.getComputedStyle(node);
+}
+
+/** True when the document's window can compute styles, as a real page can. */
+function canComputeStyles(doc) {
+  return typeof doc?.defaultView?.getComputedStyle === 'function';
+}
+
 /**
  * Effective custom surface for a row: walk the row and its ancestors toward
  * documentElement and return the nearest opaque computed background-color.
  * Transparent rows commonly sit inside a themed panel (e.g. a dark card on a
  * light page) whose background the row itself never declares; sampling only
  * the row would miss it. Returns null when no opaque ancestor exists.
+ *
+ * The walk stops at the Document node: `getComputedStyle` accepts Elements
+ * only, so the root element is the last node sampled.
  */
 function nearestOpaqueBackground(doc, row) {
   let node = row;
   let depth = 0;
   while (node && depth < 64) {
+    if (node.nodeType !== ELEMENT_NODE) {
+      break; // reached Document / DocumentFragment: no computed style
+    }
     depth += 1;
-    const cs = doc.getComputedStyle?.(node);
+    const cs = computedStyleOf(doc, node);
     const bg = parseRgb(cs?.backgroundColor);
     if (bg && bg.a >= OPAQUE_ALPHA) {
       return bg;
@@ -161,7 +194,12 @@ function nearestOpaqueBackground(doc, row) {
   return null;
 }
 
-/** First tint for one table, or null when no opaque surface was sampled. */
+/**
+ * Sample one table's owned rows and return the tint that contrasts with the
+ * effective surface, plus the number of rows found. `rowCount: 0` means the
+ * table was empty at sample time; callers use that to leave the table
+ * unmarked so it is resampled once rows appear later.
+ */
 function sampleTableTint(doc, table) {
   let rows;
   try {
@@ -171,6 +209,7 @@ function sampleTableTint(doc, table) {
     // rely on the ownership guard below to skip nested-table rows.
     rows = table.querySelectorAll?.("tbody tr") ?? [];
   }
+  const rowCount = rows.length;
   for (const row of rows) {
     // Ownership guard: skip rows that belong to a nested table.
     if (typeof row.closest === "function" && row.closest("table") !== table) {
@@ -180,9 +219,28 @@ function sampleTableTint(doc, table) {
     if (!bg) {
       continue; // no opaque surface anywhere: fall back to CSS
     }
-    return tintForLuminance(luminance(bg));
+    return { tint: tintForLuminance(luminance(bg)), rowCount };
   }
-  return null;
+  return { tint: null, rowCount };
+}
+
+/**
+ * Sample one table's effective surface and write `--zs-tint` on it. Returns
+ * `{ tint, rowCount }`; `tint` is null when the CSS fallback
+ * (`var(--zs-text)`) applies. Without a window there is nothing to sample, so
+ * the caller falls back to the stylesheet default.
+ */
+function sampleTableSurface(doc, table) {
+  if (!canComputeStyles(doc)) {
+    return { tint: null, rowCount: 0 };
+  }
+  const sampled = sampleTableTint(doc, table);
+  if (sampled.tint) {
+    table.style?.setProperty?.("--zs-tint", sampled.tint);
+  } else {
+    table.style?.removeProperty?.("--zs-tint");
+  }
+  return sampled;
 }
 
 /**
@@ -193,6 +251,10 @@ function sampleTableTint(doc, table) {
  * Tables with no known opaque surface anywhere in the ancestor chain keep the
  * CSS fallback (`var(--zs-text)`), so the site/theme foreground still drives
  * the tint when the real surface is unknown.
+ *
+ * Registered tables are marked `tintSampled` only when they had rows at sample
+ * time, so a table discovered empty (or discovered after this sweep) is
+ * resampled by the parity engine once rows exist.
  */
 function refreshSurfaceTints() {
   const doc = globalThis.document;
@@ -214,11 +276,10 @@ function refreshSurfaceTints() {
   }
 
   for (const table of tables) {
-    const tint = sampleTableTint(doc, table);
-    if (tint) {
-      table.style?.setProperty?.("--zs-tint", tint);
-    } else {
-      table.style?.removeProperty?.("--zs-tint");
+    const { rowCount } = sampleTableSurface(doc, table);
+    const entry = parityTables.get(table);
+    if (entry) {
+      entry.tintSampled = rowCount > 0;
     }
   }
 }
@@ -247,7 +308,7 @@ function clearSurfaceTints() {
  */
 function refreshNativeStripes() {
   const doc = globalThis.document;
-  if (!doc?.getComputedStyle) {
+  if (!canComputeStyles(doc)) {
     return;
   }
   for (const table of parityTables.keys()) {
@@ -526,16 +587,24 @@ function clearRowParity(row) {
  * recompute.
  */
 function computeTableParity(doc, table) {
-  if (!doc?.getComputedStyle) {
-    return; // no DOM available: CSS fallback path only
+  if (!canComputeStyles(doc)) {
+    return; // no window: CSS fallback path only
   }
   const rows = parityOwnedRows(table);
+  // A table discovered after the tint sweep (SPA route swap, dynamic insert)
+  // was never sampled. Sample it here, once; tables that are still empty stay
+  // unmarked so they resample when rows appear later.
+  const entry = parityTables.get(table);
+  if (entry && rows.length > 0 && !entry.tintSampled) {
+    sampleTableSurface(doc, table);
+    entry.tintSampled = true;
+  }
   const groups = [];
   const byParent = new Map();
   for (const row of rows) {
     // Cache the computed display so the row-attribute observer can detect
     // actual visibility toggles without rescanning the whole table.
-    const display = doc.getComputedStyle?.(row)?.display;
+    const display = computedStyleOf(doc, row)?.display;
     parityVisibility.set(row, display);
     if (!parityVisible(display)) {
       clearRowParity(row);
@@ -589,7 +658,7 @@ function attributeRecordAffectsParity(doc, record, table) {
   if (!isOwnedRow(row, table)) {
     return false; // cell churn or foreign row: cannot affect this parity
   }
-  const display = doc?.getComputedStyle?.(row)?.display;
+  const display = computedStyleOf(doc, row)?.display;
   if (display == null) {
     return true; // cannot determine: fail closed
   }
@@ -654,7 +723,7 @@ function onTableMutations(records, table) {
 }
 
 function registerTableObserver(table) {
-  const entry = { observer: null, timer: null, nativeStripes: new Set() };
+  const entry = { observer: null, timer: null, nativeStripes: new Set(), tintSampled: false };
   try {
     entry.observer = new MutationObserver((records) => onTableMutations(records, table));
     entry.observer.observe(table, {
@@ -1084,6 +1153,8 @@ if (typeof module !== 'undefined' && module.exports) {
     parseRgb,
     luminance,
     tintForLuminance,
+    computedStyleOf,
+    canComputeStyles,
     nearestOpaqueBackground,
     refreshSurfaceTints,
     clearSurfaceTints,

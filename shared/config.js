@@ -40,21 +40,27 @@ const ZSConfig = (() => {
     return Math.min(max, Math.max(min, value));
   }
 
+  // Match the popup's step="1" ranges so the content script applies the
+  // same percentage the user sees, even for fractional imports.
+  function toWholePercent(value, min, max, fallback) {
+    const numeric = Number(value ?? fallback);
+    return Number.isFinite(numeric) ? clamp(Math.round(numeric), min, max) : fallback;
+  }
+
   /**
    * The minimum hover tint the runtime will ever apply for a given even-row
-   * tint. Mirrors normalizePreset's own arithmetic exactly (even mix clamped
-   * to 0-30, plus the offset, clamped to 0-40) so the popup's native range
-   * `min` can never disagree with what gets persisted.
+   * tint. Shares `toWholePercent` with normalizePreset so the popup's native
+   * range `min` can never disagree with what gets persisted, for any input
+   * including nullish and non-finite values.
    */
   function hoverFloor(evenMix) {
-    const value = Number(evenMix);
-    const base = Number.isFinite(value) ? value : DEFAULT_PRESET.evenMix;
-    return clamp(clamp(base, 0, 30) + HOVER_FLOOR_OFFSET, 0, 40);
+    const base = toWholePercent(evenMix, 0, 30, DEFAULT_PRESET.evenMix);
+    return clamp(base + HOVER_FLOOR_OFFSET, 0, 40);
   }
 
   function normalizePreset(input) {
-    const evenMix = clamp(Number(input?.evenMix ?? DEFAULT_PRESET.evenMix), 0, 30);
-    const hoverBase = clamp(Number(input?.hoverMix ?? DEFAULT_PRESET.hoverMix), 0, 40);
+    const evenMix = toWholePercent(input?.evenMix, 0, 30, DEFAULT_PRESET.evenMix);
+    const hoverBase = toWholePercent(input?.hoverMix, 0, 40, DEFAULT_PRESET.hoverMix);
     const hoverMix = Math.max(hoverFloor(evenMix), hoverBase);
 
     const hoverOutline = input?.hoverOutline !== false;

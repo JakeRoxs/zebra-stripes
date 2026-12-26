@@ -107,6 +107,10 @@ npm run package
 Use `npm run release:prepare` to run tests before packaging. All of these
 commands work with Node.js and npm alone.
 
+Before submitting a release, run `npm run visual:check` with both browsers
+and follow the [installed extension smoke test](docs/visual-regression.md#installed-extension-smoke-test).
+The automated rendering checks simulate extension storage.
+
 Loading the Chrome build for development: open `chrome://extensions`, enable
 **Developer mode**, click **Load unpacked**, and select the `dist/chrome`
 directory.

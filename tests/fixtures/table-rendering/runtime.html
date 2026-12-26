@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Zebra Stripes content script smoke test</title>
+<link rel="stylesheet" href="../../../content.css">
+<script>
+  for (const type of ['error', 'unhandledrejection']) {
+    window.addEventListener(type, event => {
+      document.documentElement.dataset.runtimeError = event.message || String(event.reason);
+    });
+  }
+  // Only extension storage is simulated. The runtime must discover and
+  // stripe the rows itself using the browser's real DOM and style APIs.
+  window.chrome ??= {};
+  window.chrome.storage = {
+    sync: { get(_keys, callback) { queueMicrotask(() => callback({})); } },
+    onChanged: { addListener() {} },
+  };
+</script>
+<script src="../../../shared/config.js"></script>
+<script src="../../../content.js"></script>
+<main>
+  <table>
+    <caption>Runtime parity</caption>
+    <thead><tr><th scope="col">Item</th></tr></thead>
+    <tbody>
+      <tr><td>First</td></tr>
+      <tr hidden><td>Hidden</td></tr>
+      <tr id="runtime-even"><td>Second visible</td></tr>
+    </tbody>
+  </table>
+</main>
+</html>
