@@ -1173,21 +1173,44 @@ function versions() {
   return out.join(' | ');
 }
 
-// Best-effort cleanup on Ctrl-C: kill the active browser/driver synchronously.
-// The OS reaps it on process exit; the full async stop() cannot run in a signal
-// handler.
-process.on('SIGINT', () => {
-  if (activeDriver?.proc?.exitCode === null) {
-    try { activeDriver.proc.kill('SIGTERM'); } catch { /* ignore */ }
-  }
-  process.exit(130);
-});
+// ── Entrypoint guard ──────────────────────────────────────────────────────────
+// Running as the main module launches the harness and installs the Ctrl-C
+// cleanup; importing it as a library (e.g., from tests/visual-checks.test.js)
+// must only expose the pure seams below — no browser spawn, no process exit.
 
-main().catch(e => {
-  if (e instanceof VisualCheckError) {
-    process.stderr.write(`\nvisual-checks: ${e.message}\n`);
-  } else {
-    process.stderr.write(`\nvisual-checks: fatal: ${e.stack || e.message}\n`);
-  }
-  process.exit(1);
-});
+if (require.main === module) {
+  // Best-effort cleanup on Ctrl-C: kill the active browser/driver
+  // synchronously. The OS reaps it on process exit; the full async stop()
+  // cannot run in a signal handler.
+  process.on('SIGINT', () => {
+    if (activeDriver?.proc?.exitCode === null) {
+      try { activeDriver.proc.kill('SIGTERM'); } catch { /* ignore */ }
+    }
+    process.exit(130);
+  });
+
+  main().catch(e => {
+    if (e instanceof VisualCheckError) {
+      process.stderr.write(`\nvisual-checks: ${e.message}\n`);
+    } else {
+      process.stderr.write(`\nvisual-checks: fatal: ${e.stack || e.message}\n`);
+    }
+    process.exit(1);
+  });
+}
+
+// Stable, pure test seams: no driver I/O and no browser binaries required.
+module.exports = {
+  parseArgs,
+  pollAfterDelay,
+  pollWithDelay,
+  runChecks,
+  assertFixtureIntegrity,
+  countTinted,
+  verifyRestorationStates,
+  verifyHover,
+  reportResults,
+  probeFor,
+  VisualCheckError,
+  REQUIRED_TABLES,
+};

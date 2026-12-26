@@ -93,12 +93,12 @@ function readFirefoxOverlay(root) {
     if (err?.code === 'ENOENT') {
       return {
         problems: ['config/firefox.json: not found (required for the firefox target)'],
-        gecko: null,
+        browserSpecificSettings: null,
       };
     }
     return {
       problems: [`config/firefox.json: could not be read (${err?.message ?? ''})`],
-      gecko: null,
+      browserSpecificSettings: null,
     };
   }
   let config;
@@ -107,7 +107,7 @@ function readFirefoxOverlay(root) {
   } catch (err) {
     return {
       problems: [`config/firefox.json: invalid JSON (${err.message})`],
-      gecko: null,
+      browserSpecificSettings: null,
     };
   }
   const problems = validateFirefoxOverlayConfig(config);
@@ -248,4 +248,17 @@ if (require.main === module) {
   }
 }
 
-module.exports = { build, report, validate, DEFAULT_ROOT, DEFAULT_TARGET, TARGETS, TARGET_NAME: DEFAULT_TARGET };
+module.exports = {
+  build,
+  report,
+  validate,
+  /** Exported for in-process unit tests of the CLI argument parsers. */
+  parseRoot,
+  parseTarget,
+  /** Exported for in-process unit tests of the overlay config reader. */
+  readFirefoxOverlay,
+  DEFAULT_ROOT,
+  DEFAULT_TARGET,
+  TARGETS,
+  TARGET_NAME: DEFAULT_TARGET,
+};

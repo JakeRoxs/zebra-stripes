@@ -3,11 +3,17 @@
 /**
  * Node-only verification for scripts/package-release.js.
  *
- * Each test runs a copy of the repository in an isolated temp root, because the
- * packager resolves ROOT from its own script location. Archives are read by a
- * small independent ZIP inspector on node:zlib that shares no code with
- * scripts/lib/zip.js, so a packaging bug cannot hide behind a shared reader.
- * No npm dependencies.
+ * The end-to-end packaging tests run a copy of the repository in an isolated
+ * temp root via child processes, because the packager resolves its default
+ * root from its own script location. The direct unit tests below require the
+ * module in-process (the CLI entry is guarded by `require.main === module`,
+ * so importing never starts a packaging run) and exercise the version
+ * contract, argument parsing, payload verification, output safety, and
+ * reporting helpers against temp roots without spawning anything.
+ *
+ * Archives in the integration tests are read by a small independent ZIP
+ * inspector on node:zlib that shares no code with scripts/lib/zip.js, so a
+ * packaging bug cannot hide behind a shared reader. No npm dependencies.
  */
 
 const { test } = require('node:test');
@@ -19,6 +25,7 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 const { createZip } = require('../scripts/lib/zip.js');
+const pkg = require('../scripts/package-release.js');
 
 const ROOT = path.join(__dirname, '..');
 const TARGETS = ['chrome', 'firefox'];
@@ -350,6 +357,241 @@ test('createZip rejects non-Buffer entry data with a TypeError', () => {
     () => createZip([{ name: 'a.txt', data: 'plain string' }]),
     (err) => err instanceof TypeError && /must have Buffer data/.test(err.message)
   );
+});
+
+/**
+ * Direct unit tests: import scripts/package-release.js in-process and exercise
+ * the pure helpers against temp roots. The CLI entry point is guarded by
+ * `require.main === module`, so requiring the module never starts packaging.
+ */
+
+/** A temp root with the given manifest/package versions, for version tests. */
+function makeVersionRoot(manifestVersion, packageVersion) {
+  const root = mkTmp('zebra-release-unit-');
+  fs.writeFileSync(path.join(root, 'manifest.json'),
+    JSON.stringify({ name: 'zebra-stripes', version: manifestVersion }, null, 2));
+  fs.writeFileSync(path.join(root, 'package.json'),
+    JSON.stringify({ name: 'zebra-stripes', version: packageVersion }, null, 2));
+  return root;
+}
+
+test('parseArgs accepts no arguments and yields a null tag', () => {
+  assert.deepEqual(pkg.parseArgs([]), { tag: null });
+});
+
+test('parseArgs parses the bare --tag form', () => {
+  assert.deepEqual(pkg.parseArgs(['--tag', 'v1.2.3']), { tag: 'v1.2.3' });
+});
+
+test('parseArgs parses the --tag= form', () => {
+  assert.deepEqual(pkg.parseArgs(['--tag=v1.2.3']), { tag: 'v1.2.3' });
+});
+
+test('parseArgs rejects a duplicate --tag in either form', () => {
+  assert.throws(() => pkg.parseArgs(['--tag', 'v1.0.0', '--tag', 'v1.0.0']),
+    (err) => err instanceof pkg.PackagingError && /duplicate --tag/.test(err.message));
+  assert.throws(() => pkg.parseArgs(['--tag=v1.0.0', '--tag=v1.0.0']),
+    (err) => err instanceof pkg.PackagingError && /duplicate --tag/.test(err.message));
+});
+
+test('parseArgs rejects a missing --tag value', () => {
+  assert.throws(() => pkg.parseArgs(['--tag']),
+    (err) => err instanceof pkg.PackagingError && /--tag requires a version argument/.test(err.message));
+});
+
+test('parseArgs rejects an empty --tag= value', () => {
+  assert.throws(() => pkg.parseArgs(['--tag=']),
+    (err) => err instanceof pkg.PackagingError && /--tag requires a version argument/.test(err.message));
+});
+
+test('parseArgs rejects an unknown trailing argument', () => {
+  assert.throws(() => pkg.parseArgs(['--bogus']),
+    (err) => err instanceof pkg.PackagingError && /unknown argument: --bogus/.test(err.message));
+  assert.throws(() => pkg.parseArgs(['extra']),
+    (err) => err instanceof pkg.PackagingError && /unknown argument: extra/.test(err.message));
+});
+
+test('compareStrings preserves lexicographic UTF-16 code-unit order', () => {
+  const sorted = ['b', 'A', 'a', 'B', ''].sort(pkg.compareStrings);
+  assert.deepEqual(sorted, ['', 'A', 'B', 'a', 'b']);
+  assert.equal(pkg.compareStrings('x', 'x'), 0);
+  assert.equal(pkg.compareStrings('x', 'y'), -1);
+  assert.equal(pkg.compareStrings('y', 'x'), 1);
+});
+
+test('checkTag passes when the tag is null or exactly matches v<version>', () => {
+  assert.doesNotThrow(() => pkg.checkTag(null, '1.2.3'));
+  assert.doesNotThrow(() => pkg.checkTag('v1.2.3', '1.2.3'));
+});
+
+test('checkTag fails on a mismatched tag and names the expected value', () => {
+  assert.throws(() => pkg.checkTag('v9.9.9', '1.2.3'),
+    (err) => err instanceof pkg.PackagingError &&
+      /--tag 'v9\.9\.9' does not match manifest\.json\/package\.json version '1\.2\.3' \(expected 'v1\.2\.3'\)/
+        .test(err.message));
+});
+
+test('readVersion returns the dotted numeric version', () => {
+  const root = makeVersionRoot('1.2.3', '1.2.3');
+  try {
+    assert.equal(pkg.readVersion('manifest.json', root), '1.2.3');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('readVersion rejects a missing file, invalid JSON, and a bad version shape', () => {
+  const root = makeVersionRoot('1.2.3', '1.2.3');
+  try {
+    assert.throws(() => pkg.readVersion('no-such-file.json', root),
+      /no-such-file\.json: could not be read/);
+    fs.writeFileSync(path.join(root, 'broken.json'), '{ not json');
+    assert.throws(() => pkg.readVersion('broken.json', root), /broken\.json: invalid JSON/);
+    fs.writeFileSync(path.join(root, 'noversion.json'), JSON.stringify({ name: 'x' }));
+    assert.throws(() => pkg.readVersion('noversion.json', root), /noversion\.json: missing version/);
+    fs.writeFileSync(path.join(root, 'badversion.json'), JSON.stringify({ version: '1.2.3-beta' }));
+    assert.throws(() => pkg.readVersion('badversion.json', root),
+      /badversion\.json: version '1\.2\.3-beta' is not a dotted numeric version/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('resolveVersion returns the manifest version when both files agree', () => {
+  const root = makeVersionRoot('1.2.3', '1.2.3');
+  try {
+    assert.equal(pkg.resolveVersion(root), '1.2.3');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('resolveVersion fails when package.json diverges from manifest.json', () => {
+  const root = makeVersionRoot('1.2.3', '9.9.9');
+  try {
+    assert.throws(() => pkg.resolveVersion(root),
+      /package\.json version '9\.9\.9' does not match manifest\.json version '1\.2\.3'/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('listFiles walks nested directories and joins the prefix', () => {
+  const root = mkTmp('zebra-release-unit-');
+  try {
+    fs.mkdirSync(path.join(root, 'icons'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'popup.js'), '');
+    fs.writeFileSync(path.join(root, 'icons', 'a.png'), '');
+    fs.writeFileSync(path.join(root, 'icons', 'b.png'), '');
+    assert.deepEqual(pkg.listFiles(root).sort(), ['icons/a.png', 'icons/b.png', 'popup.js']);
+    assert.deepEqual(pkg.listFiles(path.join(root, 'icons')).sort(), ['a.png', 'b.png']);
+    assert.deepEqual(pkg.listFiles(path.join(root, 'icons'), 'dist/chrome').sort(),
+      ['dist/chrome/a.png', 'dist/chrome/b.png']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('listFiles throws on a missing directory', () => {
+  const root = mkTmp('zebra-release-unit-');
+  try {
+    assert.throws(() => pkg.listFiles(path.join(root, 'nope')), /ENOENT/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('inspectZipDest accepts a missing path and a regular file, rejects symlinks and directories', (t) => {
+  const root = mkTmp('zebra-release-unit-');
+  try {
+    // Missing archive: fine.
+    assert.doesNotThrow(() => pkg.inspectZipDest(path.join(root, 'zebra-stripes-chrome-1.2.3.zip')));
+
+    // Regular file: fine.
+    const file = path.join(root, 'file.zip');
+    fs.writeFileSync(file, 'x');
+    assert.doesNotThrow(() => pkg.inspectZipDest(file));
+
+    // Directory: rejected.
+    const dir = path.join(root, 'dir.zip');
+    fs.mkdirSync(dir);
+    assert.throws(() => pkg.inspectZipDest(dir),
+      (err) => err instanceof pkg.PackagingError && /release archive is not a regular file/.test(err.message));
+
+    // Symlink: rejected (when the platform supports it).
+    const target = path.join(root, 'target.zip');
+    fs.writeFileSync(target, 'x');
+    const link = path.join(root, 'link.zip');
+    if (!trySymlink(link, target, 'file')) {
+      t.skip('platform cannot create file symlinks');
+      return;
+    }
+    assert.throws(() => pkg.inspectZipDest(link),
+      (err) => err instanceof pkg.PackagingError &&
+        /release archive is a symlink or junction/.test(err.message));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('verifyStagedPayloads passes on the exact allowlist and fails on drift', () => {
+  const root = mkTmp('zebra-release-unit-');
+  try {
+    for (const target of ['chrome', 'firefox']) {
+      for (const rel of EXPECTED_ENTRIES) {
+        if (rel === 'LICENSE') continue; // LICENSE lives at the repository root
+        const abs = path.join(root, 'dist', target, ...rel.split('/'));
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, rel);
+      }
+    }
+    // Drift: an extra file appears.
+    fs.writeFileSync(path.join(root, 'dist', 'chrome', 'extra.js'), '');
+    assert.throws(() => pkg.verifyStagedPayloads(root),
+      (err) => err instanceof pkg.PackagingError && /dist payload drift for chrome/.test(err.message));
+    // Clean again.
+    fs.rmSync(path.join(root, 'dist', 'chrome', 'extra.js'));
+    assert.doesNotThrow(() => pkg.verifyStagedPayloads(root));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('readLicense fails when LICENSE is missing and returns its bytes otherwise', () => {
+  const root = mkTmp('zebra-release-unit-');
+  try {
+    assert.throws(() => pkg.readLicense(root),
+      /LICENSE is missing from the repository root/);
+    fs.writeFileSync(path.join(root, 'LICENSE'), 'MIT');
+    assert.equal(pkg.readLicense(root).toString(), 'MIT');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('report prints one line per archive and the packaged summary', () => {
+  const written = [
+    { name: 'zebra-stripes-chrome-1.2.3.zip', size: 100 },
+    { name: 'zebra-stripes-firefox-1.2.3.zip', size: 200 },
+  ];
+  const lines = [];
+  const origWrite = process.stdout.write;
+  process.stdout.write = (chunk) => { lines.push(String(chunk)); return true; };
+  try {
+    pkg.report(written, '1.2.3');
+  } finally {
+    process.stdout.write = origWrite;
+  }
+  assert.deepEqual(lines, [
+    'package-release: wrote zebra-stripes-chrome-1.2.3.zip (100 bytes)\n',
+    'package-release: wrote zebra-stripes-firefox-1.2.3.zip (200 bytes)\n',
+    'package-release: packaged 1.2.3 for chrome and firefox\n',
+  ]);
+});
+
+test('fail throws a PackagingError carrying the message', () => {
+  assert.throws(() => pkg.fail('boom'),
+    (err) => err instanceof pkg.PackagingError && err.message === 'boom');
 });
 
 /** Guard */

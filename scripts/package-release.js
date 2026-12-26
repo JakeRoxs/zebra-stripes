@@ -100,10 +100,10 @@ function parseArgs(argv) {
 // Version contract
 // ---------------------------------------------------------------------------
 
-function readVersion(file) {
+function readVersion(file, root = ROOT) {
   let text;
   try {
-    text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    text = fs.readFileSync(path.join(root, file), 'utf8');
   } catch (e) {
     fail(`${file}: could not be read (${e.message})`);
   }
@@ -120,9 +120,9 @@ function readVersion(file) {
 }
 
 /** manifest.json is authoritative; package.json must agree or the run stops. */
-function resolveVersion() {
-  const manifestVersion = readVersion('manifest.json');
-  const packageVersion = readVersion('package.json');
+function resolveVersion(root = ROOT) {
+  const manifestVersion = readVersion('manifest.json', root);
+  const packageVersion = readVersion('package.json', root);
   if (packageVersion !== manifestVersion) {
     fail(
       `package.json version '${packageVersion}' does not match manifest.json version '${manifestVersion}'`,
@@ -172,9 +172,9 @@ function inspectZipDest(zipPath) {
  * Write on the same filesystem and rename over the destination, so a failed
  * write leaves the prior archive intact.
  */
-function publishZip(zipPath, zipData) {
+function publishZip(zipPath, zipData, root = ROOT) {
   const dir = path.dirname(zipPath);
-  const { problems } = validateTarget(ROOT, dir, 'release');
+  const { problems } = validateTarget(root, dir, 'release');
   if (problems.length) fail(`dist/release validation failed:\n  - ${problems.join('\n  - ')}`);
   fs.mkdirSync(dir, { recursive: true });
 
@@ -190,16 +190,16 @@ function publishZip(zipPath, zipData) {
 }
 
 /** Preflight every output path (targets, release dir, each archive) before any write. */
-function preflightOutputs(version) {
+function preflightOutputs(version, root = ROOT) {
   for (const target of TARGETS) {
-    const targetDir = path.join(ROOT, 'dist', target);
-    const { problems } = validateTarget(ROOT, targetDir, target);
+    const targetDir = path.join(root, 'dist', target);
+    const { problems } = validateTarget(root, targetDir, target);
     if (problems.length > 0) {
       fail(`dist/${target} validation failed:\n  - ${problems.join('\n  - ')}`);
     }
   }
-  const releaseDir = path.join(ROOT, 'dist', 'release');
-  const { problems } = validateTarget(ROOT, releaseDir, 'release');
+  const releaseDir = path.join(root, 'dist', 'release');
+  const { problems } = validateTarget(root, releaseDir, 'release');
   if (problems.length > 0) {
     fail(`dist/release validation failed:\n  - ${problems.join('\n  - ')}`);
   }
@@ -213,10 +213,10 @@ function preflightOutputs(version) {
 // Build and payload verification
 // ---------------------------------------------------------------------------
 
-function buildAllTargets() {
+function buildAllTargets(root = ROOT) {
   for (const target of TARGETS) {
     process.stdout.write(`package-release: building dist/${target}\n`);
-    const result = build(ROOT, target);
+    const result = build(root, target);
     if (result.problems.length > 0) {
       fail(`build failed for ${target}:\n  - ${result.problems.join('\n  - ')}`);
     }
@@ -224,10 +224,10 @@ function buildAllTargets() {
 }
 
 /** Verify the staged payload against the fixed allowlist. */
-function verifyStagedPayloads() {
+function verifyStagedPayloads(root = ROOT) {
   const expected = [...EXTENSION_FILES].sort(compareStrings);
   for (const target of TARGETS) {
-    const dir = path.join(ROOT, 'dist', target);
+    const dir = path.join(root, 'dist', target);
     const actual = listFiles(dir).sort(compareStrings);
     if (actual.join('|') !== expected.join('|')) {
       fail(
@@ -241,8 +241,8 @@ function verifyStagedPayloads() {
 // Archiving and reporting
 // ---------------------------------------------------------------------------
 
-function readLicense() {
-  const licensePath = path.join(ROOT, 'LICENSE');
+function readLicense(root = ROOT) {
+  const licensePath = path.join(root, 'LICENSE');
   try {
     return fs.readFileSync(licensePath);
   } catch {
@@ -256,12 +256,12 @@ function readLicense() {
  * manifest is byte-identical to the repository source. Entry order is the
  * fixed allowlist order, not sorted, so ZIP order is stable.
  */
-function zipAllTargets(version) {
-  const releaseDir = path.join(ROOT, 'dist', 'release');
-  const licenseData = readLicense();
+function zipAllTargets(version, root = ROOT) {
+  const releaseDir = path.join(root, 'dist', 'release');
+  const licenseData = readLicense(root);
   const written = [];
   for (const target of TARGETS) {
-    const stagedDir = path.join(ROOT, 'dist', target);
+    const stagedDir = path.join(root, 'dist', target);
     const entries = [];
     for (const rel of EXTENSION_FILES) {
       entries.push({ name: rel, data: fs.readFileSync(path.join(stagedDir, ...rel.split('/'))) });
@@ -270,7 +270,7 @@ function zipAllTargets(version) {
 
     const zipPath = path.join(releaseDir, `zebra-stripes-${target}-${version}.zip`);
     const zipData = createZip(entries);
-    publishZip(zipPath, zipData);
+    publishZip(zipPath, zipData, root);
     written.push({ name: path.basename(zipPath), size: zipData.length });
   }
   return written;
@@ -299,13 +299,43 @@ function main() {
   report(written, version);
 }
 
-try {
-  main();
-} catch (err) {
-  if (err instanceof PackagingError) {
-    process.stderr.write(`package-release: ${err.message}\n`);
-  } else {
-    process.stderr.write(`package-release: unexpected error: ${err.stack ?? err.message}\n`);
+// ---------------------------------------------------------------------------
+// CLI entry point
+// ---------------------------------------------------------------------------
+
+/**
+ * Run only when invoked directly (`node scripts/package-release.js`). When
+ * required as a module the helpers below are exported for unit tests and
+ * nothing runs.
+ */
+if (require.main === module) {
+  try {
+    main();
+  } catch (err) {
+    if (err instanceof PackagingError) {
+      process.stderr.write(`package-release: ${err.message}\n`);
+    } else {
+      process.stderr.write(`package-release: unexpected error: ${err.stack ?? err.message}\n`);
+    }
+    process.exitCode = 1;
   }
-  process.exitCode = 1;
 }
+
+module.exports = {
+  PackagingError,
+  fail,
+  compareStrings,
+  parseArgs,
+  readVersion,
+  resolveVersion,
+  checkTag,
+  listFiles,
+  inspectZipDest,
+  publishZip,
+  preflightOutputs,
+  buildAllTargets,
+  verifyStagedPayloads,
+  readLicense,
+  zipAllTargets,
+  report,
+};
