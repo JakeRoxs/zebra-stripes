@@ -27,9 +27,8 @@ site's own theme colors, so they blend in instead of clashing with the page.
 
 ## Installing in Chrome
 
-1. Open the extension page using the **Add to Chrome** badge above.
+1. Open [Zebra Stripes on Chrome Web Store][chrome-store].
 2. Click **Add to Chrome** and confirm.
-3. Pin the extension to your toolbar so the popup is easy to reach.
 
 ## Installing in Firefox
 
