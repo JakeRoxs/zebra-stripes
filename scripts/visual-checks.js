@@ -1026,17 +1026,30 @@ function countTinted(state) {
 }
 
 /**
+ * Shared pass/fail recorder for the pure verification functions. Each recorded
+ * assertion contributes exactly one to pass or failCount; failures are pushed
+ * onto the caller's array. Used by verifyRestorationStates and verifyDemo so
+ * their contract stays identical.
+ */
+function createRecorder(failures) {
+  let pass = 0, failCount = 0;
+  return {
+    record(ok, message) {
+      if (ok) { pass++; return; }
+      failures.push(message);
+      failCount++;
+    },
+    tally() { return { pass, failCount }; },
+  };
+}
+
+/**
  * Verifies the fixture toggles and theme restoration actually took effect.
  * Each check contributes exactly one to pass or failCount. Pure: no driver I/O.
  */
 function verifyRestorationStates(states, failures) {
   const { baseline, darkState, disabledState, reEnabledState } = states;
-  let pass = 0, failCount = 0;
-  const record = (ok, message) => {
-    if (ok) { pass++; return; }
-    failures.push(message);
-    failCount++;
-  };
+  const { record, tally } = createRecorder(failures);
 
   // Confirm the fixture controls actually reached the expected states; the
   // disabled-only check would otherwise pass vacuously if the toggle broke.
@@ -1055,7 +1068,7 @@ function verifyRestorationStates(states, failures) {
   record(countTinted(reEnabledState) === countTinted(baseline),
     `  [standard-style restoration] tinted row count changed after disable/re-enable: ${countTinted(baseline)} -> ${countTinted(reEnabledState)}`);
 
-  return { pass, failCount };
+  return tally();
 }
 
 /**
@@ -1097,8 +1110,9 @@ const ZSConfig = require(path.join(ROOT, 'shared', 'config.js'));
 /** Even-row tint the harness drives the demo slider to, to prove propagation. */
 const DEMO_SLIDER_EVEN = 20;
 
-// String.raw: regex/source text; raw keeps `\s` and friends literal.
-const DEMO_PROBE_BODY = String.raw`
+// Plain template literal: the demo body contains no backslash escapes, so
+// String.raw would be pointless here (the fixture probe above needs it).
+const DEMO_PROBE_BODY = `
   const frame = document.getElementById('demo-preview');
   const doc = frame ? frame.contentDocument : null;
   const win = frame ? frame.contentWindow : null;
@@ -1163,7 +1177,7 @@ function demoUrl() { return pathToFileURL(DEMO).href; }
 /** True once the preview realm has booted the runtime and assigned parity. */
 function demoReady(snapshot) {
   const p = snapshot?.preview;
-  return !!(p && p.found && !p.disabled && Array.isArray(p.parity) &&
+  return !!(p?.found && !p.disabled && Array.isArray(p.parity) &&
     p.parity.length >= 2 && p.parity.every(v => v === 'odd' || v === 'even'));
 }
 
@@ -1193,16 +1207,11 @@ async function waitForDemo(engine, driver, label, predicate, tries = 80, delayMs
 function verifyDemo(states, failures) {
   const { baseline, sliderState, disabledState, reEnabledState } = states;
   const p = baseline?.preview;
-  let pass = 0, failCount = 0;
-  const record = (ok, message) => {
-    if (ok) { pass++; return; }
-    failures.push(message);
-    failCount++;
-  };
+  const { record, tally } = createRecorder(failures);
 
-  if (!p || !p.found) {
+  if (!p?.found) {
     record(false, '  [demo] preview iframe was not found');
-    return { pass, failCount };
+    return tally();
   }
 
   const want = ZSConfig.normalizePreset(ZSConfig.DEFAULT_PRESET);
@@ -1251,7 +1260,7 @@ function verifyDemo(states, failures) {
   record(countDemoTinted(reEnabledState) === countDemoTinted(baseline),
     `  [demo] tinted row count changed after disable/re-enable: ${countDemoTinted(baseline)} -> ${countDemoTinted(reEnabledState)}`);
 
-  return { pass, failCount };
+  return tally();
 }
 
 /** Drives the demo through boot, slider change, disable, and re-enable. */
@@ -1464,7 +1473,7 @@ async function generateReadmeScreenshots() {
     await popup.start();
     await popup.setViewport(400, 850);
     const id = crypto.createHash('sha256').update(extensionPath).digest('hex')
-      .slice(0, 32).replace(/./g, digit => String.fromCharCode(97 + Number.parseInt(digit, 16)));
+      .slice(0, 32).replace(/./g, digit => String.fromCodePoint(97 + Number.parseInt(digit, 16)));
     await popup.navigate(`chrome-extension://${id}/popup.html`);
     if (await popup.evaluate('document.title') !== 'Zebra Stripes') {
       fail('Chrome blocked the unpacked extension popup. Set CHROME_PATH to a Chromium binary that permits --load-extension.');
