@@ -12,6 +12,7 @@
     "build:firefox": "node scripts/build.js --target firefox",
     "test": "node --test tests/*.test.js",
     "visual:check": "node scripts/visual-checks.js",
+    "readme:screenshots": "npm run build && node scripts/readme-screenshots.js",
     "package": "node scripts/package-release.js",
     "release:prepare": "npm test && npm run package"
   }

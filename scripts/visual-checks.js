@@ -19,6 +19,13 @@
  * expected invariants. Computed-style assertions are preferred over golden
  * screenshots; screenshots are opt-in artifacts under gitignored dist/.
  *
+ * After the fixture phase each engine also runs the standalone interactive
+ * demo (demo/index.html), which boots the shipped shared/config.js, content.js
+ * and content.css inside an about:srcdoc preview realm. The demo phase is a
+ * separate navigation with its own checks: it verifies that the real runtime
+ * applies the demo's simulated settings and that outer controls reach the
+ * preview. The fixture's own checks are unaffected and stay independent.
+ *
  * Browser/driver discovery (env overrides):
  *   CHROME_PATH         Chrome/Chromium binary (default: google-chrome)
  *   FIREFOX_PATH         Firefox binary (default: firefox)
@@ -35,6 +42,7 @@
 
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -42,6 +50,7 @@ const { pathToFileURL } = require('node:url');
 
 const ROOT = path.resolve(__dirname, '..');
 const FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'table-rendering', 'index.html');
+const DEMO = path.join(ROOT, 'demo', 'index.html');
 const DIST = path.join(ROOT, 'dist', 'visual-checks');
 
 /**
@@ -82,6 +91,7 @@ const CLI_OPTIONS = {
     args.engines = [v];
   },
   '--screenshots': (args) => { args.screenshots = true; },
+  '--no-demo': (args) => { args.demo = false; },
   '--screenshot-dir': (args, valueFor) => { args.screenshotDir = valueFor(); },
   '--chrome': (args, valueFor) => { process.env.CHROME_PATH = valueFor(); },
   '--firefox': (args, valueFor) => { process.env.FIREFOX_PATH = valueFor(); },
@@ -97,6 +107,7 @@ function parseArgs(argv) {
       ? process.env.VISUAL_CHECK_ENGINES.split(',').map(s => s.trim()).filter(Boolean)
       : ['chrome', 'firefox'],
     screenshots: process.env.VISUAL_CHECK_SCREENSHOTS === '1',
+    demo: process.env.VISUAL_CHECK_DEMO !== '0',
     screenshotDir: null,
   };
   let i = 0;
@@ -123,6 +134,7 @@ Usage: npm run visual:check [-- <options>]
 
   --engine chrome|firefox   Run a single engine (default: both available)
   --screenshots             Capture PNG screenshots to dist/visual-checks/
+  --no-demo                 Skip the standalone demo phase (demo/index.html)
   --screenshot-dir <path>    Override screenshot output directory
   --chrome <path>            Override Chrome binary
   --firefox <path>            Override Firefox binary
@@ -130,7 +142,7 @@ Usage: npm run visual:check [-- <options>]
   --geckodriver-port <port>   Override geckodriver WebDriver port (default: ephemeral)
 
 Env: CHROME_PATH, FIREFOX_PATH, GECKODRIVER_PATH, GECKODRIVER_PORT,
-     VISUAL_CHECK_ENGINES, VISUAL_CHECK_SCREENSHOTS
+     VISUAL_CHECK_ENGINES, VISUAL_CHECK_SCREENSHOTS, VISUAL_CHECK_DEMO
 
 Prerequisites: Chrome (system), Firefox (system), geckodriver (PATH or env).
 No npm dependencies. No automatic binary downloads.
@@ -419,8 +431,9 @@ function probeFor(engine) { return engine === 'chrome' ? probeForCDP() : probeFo
 // ── Chrome CDP driver ─────────────────────────────────────────────────────────
 
 class ChromeDriver {
-  constructor(binary) {
+  constructor(binary, options = {}) {
     this.binary = binary;
+    this.options = options;
     this.proc = null;
     this.ws = null;
     this.idc = 0;
@@ -430,10 +443,14 @@ class ChromeDriver {
 
   async start() {
     this.profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-chrome-'));
+    const extensionFlags = this.options.extensionPath
+      ? [`--disable-extensions-except=${this.options.extensionPath}`, `--load-extension=${this.options.extensionPath}`]
+      : ['--disable-extensions'];
     this.proc = spawn(this.binary, [
       '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
       `--user-data-dir=${this.profileDir}`, '--remote-debugging-port=0',
-      '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--no-first-run', '--no-default-browser-check', '--allow-file-access-from-files',
+      ...extensionFlags, ...(this.options.args || []),
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
     let wsUrl = null;
@@ -497,6 +514,17 @@ class ChromeDriver {
     if (!loaded) fail('Chrome page did not finish loading');
   }
 
+  async setViewport(width, height) {
+    await this.send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: false,
+    });
+  }
+
+  async screenshot(file) {
+    const r = await this.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
+  }
+
   async evaluate(expression) {
     const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) throw new Error(`Evaluate error: ${JSON.stringify(r.exceptionDetails)}`);
@@ -515,11 +543,6 @@ class ChromeDriver {
   async clearHover() {
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 10, y: 10 });
     await sleep(150);
-  }
-
-  async screenshot(file) {
-    const r = await this.send('Page.captureScreenshot', { format: 'png' });
-    fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
   }
 
   async stop() {
@@ -1060,6 +1083,233 @@ function verifyHover(engine, states, failures) {
   return 0;
 }
 
+// ── Standalone demo phase ───────────────────────────────────────────────────────
+// demo/index.html boots the shipped shared/config.js, content.js and content.css
+// inside an about:srcdoc preview realm. The demo persists its simulated
+// settings under `zs-demo:settings` (never the extension's `zsConfigV1`), so
+// this phase exercises the real runtime against the demo's own config model.
+// It is a separate navigation with its own checks; the fixture phase above is
+// unaffected.
+
+/** Single source of truth for the demo's expected rendered values. */
+const ZSConfig = require(path.join(ROOT, 'shared', 'config.js'));
+
+/** Even-row tint the harness drives the demo slider to, to prove propagation. */
+const DEMO_SLIDER_EVEN = 20;
+
+// String.raw: regex/source text; raw keeps `\s` and friends literal.
+const DEMO_PROBE_BODY = String.raw`
+  const frame = document.getElementById('demo-preview');
+  const doc = frame ? frame.contentDocument : null;
+  const win = frame ? frame.contentWindow : null;
+  const root = doc ? doc.documentElement : null;
+
+  const result = {
+    found: !!frame,
+    status: null,
+    readout: null,
+    controls: {},
+    preview: { found: false, parity: [], tinted: [] },
+  };
+
+  const statusEl = document.getElementById('demo-status');
+  const readoutEl = document.getElementById('demo-readout');
+  if (statusEl) result.status = statusEl.textContent;
+  if (readoutEl) result.readout = readoutEl.textContent;
+
+  for (const [key, id] of Object.entries({
+    enabled: 'demo-enabled', even: 'demo-even', hover: 'demo-hover',
+    outline: 'demo-outline', theme: 'demo-theme',
+  })) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    result.controls[key] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+
+  if (doc && root && win) {
+    const p = result.preview;
+    p.found = true;
+    p.theme = root.dataset.zsTheme || null;
+    p.disabled = root.dataset.zsDisabled === 'true';
+    p.vars = {};
+    for (const v of ['--zs-even-mix', '--zs-hover-mix', '--zs-hover-even-mix',
+                     '--zs-even-alpha', '--zs-hover-alpha', '--zs-hover-even-alpha']) {
+      p.vars[v] = win.getComputedStyle(root).getPropertyValue(v).trim();
+    }
+
+    const table = doc.querySelector('main table');
+    const tbody = table ? table.querySelector('tbody') : null;
+    if (tbody) {
+      const rows = Array.from(tbody.children).filter(el => el.tagName === 'TR');
+      const visible = rows.filter(r => win.getComputedStyle(r).display !== 'none');
+      p.parity = visible.map(r => r.dataset.zsParity || null);
+      p.tinted = visible.map(r => {
+        const bg = win.getComputedStyle(r).backgroundImage;
+        return !!(bg && bg !== 'none');
+      });
+      p.nativeStripes = tbody.dataset.zsNativeStripes || null;
+    }
+  }
+
+  return result;
+`;
+
+function probeForDemo(engine) {
+  return engine === 'chrome' ? `(function(){ ${DEMO_PROBE_BODY} })()` : DEMO_PROBE_BODY;
+}
+
+function demoUrl() { return pathToFileURL(DEMO).href; }
+
+/** True once the preview realm has booted the runtime and assigned parity. */
+function demoReady(snapshot) {
+  const p = snapshot?.preview;
+  return !!(p && p.found && !p.disabled && Array.isArray(p.parity) &&
+    p.parity.length >= 2 && p.parity.every(v => v === 'odd' || v === 'even'));
+}
+
+/** Counts gradient-tinted rows in the demo preview (0 when absent). */
+function countDemoTinted(state) {
+  return state?.preview?.tinted?.filter(Boolean).length ?? 0;
+}
+
+/** Polls the demo probe until `predicate` holds; fails loudly otherwise. */
+async function waitForDemo(engine, driver, label, predicate, tries = 80, delayMs = 150) {
+  const value = await pollWithDelay(
+    async () => {
+      const snapshot = await driver.evaluate(probeForDemo(engine));
+      return predicate(snapshot) ? snapshot : false;
+    },
+    tries, delayMs,
+  );
+  if (!value) fail(`${label}: demo preview did not reach the expected state`);
+  return value;
+}
+
+/**
+ * Pure demo verification. Mirrors the same record()/failCount contract as
+ * verifyRestorationStates: each assertion contributes exactly one to pass or
+ * failCount. No driver I/O, so it is unit-testable on its own.
+ */
+function verifyDemo(states, failures) {
+  const { baseline, sliderState, disabledState, reEnabledState } = states;
+  const p = baseline?.preview;
+  let pass = 0, failCount = 0;
+  const record = (ok, message) => {
+    if (ok) { pass++; return; }
+    failures.push(message);
+    failCount++;
+  };
+
+  if (!p || !p.found) {
+    record(false, '  [demo] preview iframe was not found');
+    return { pass, failCount };
+  }
+
+  const want = ZSConfig.normalizePreset(ZSConfig.DEFAULT_PRESET);
+  const pct = (v) => Number(String(v ?? '').replace('%', ''));
+
+  record(!p.disabled, '  [demo] preview booted with the disabled gate set');
+  record(p.parity.length >= 2, '  [demo] preview has fewer than two visible rows');
+
+  let alternates = p.parity.length >= 2;
+  for (let i = 1; i < p.parity.length; i++) {
+    if (p.parity[i] === p.parity[i - 1]) alternates = false;
+  }
+  record(alternates, `  [demo] preview visible rows did not alternate parity: ${p.parity.join(', ')}`);
+
+  const evenIdx = p.parity.map((v, i) => (v === 'even' ? i : -1)).filter(i => i >= 0);
+  const oddIdx = p.parity.map((v, i) => (v === 'odd' ? i : -1)).filter(i => i >= 0);
+  record(evenIdx.length > 0 && evenIdx.every(i => p.tinted[i]),
+    '  [demo] even-parity rows are not tinted');
+  record(oddIdx.every(i => !p.tinted[i]),
+    '  [demo] odd-parity rows are tinted');
+
+  record(p.vars['--zs-even-mix'] === `${want.evenMix}%`,
+    `  [demo] rendered --zs-even-mix is "${p.vars['--zs-even-mix']}", expected "${want.evenMix}%"`);
+  record(p.vars['--zs-hover-mix'] === `${want.hoverMix}%`,
+    `  [demo] rendered --zs-hover-mix is "${p.vars['--zs-hover-mix']}", expected "${want.hoverMix}%"`);
+
+  // Outer control -> preview propagation, plus the hover floor the runtime
+  // must never go below for the newly selected even-row tint.
+  const nextEven = DEMO_SLIDER_EVEN;
+  const floor = ZSConfig.hoverFloor(nextEven);
+  record(sliderState?.preview?.vars?.['--zs-even-mix'] === `${nextEven}%`,
+    `  [demo] slider change did not reach the preview: "${sliderState?.preview?.vars?.['--zs-even-mix']}"`);
+  record(pct(sliderState?.preview?.vars?.['--zs-hover-mix']) === floor,
+    `  [demo] hover floor mismatch after slider change: "${sliderState?.preview?.vars?.['--zs-hover-mix']}", expected ${floor}%`);
+
+  record(disabledState?.preview?.disabled === true,
+    '  [demo] disable toggle did not reach the preview');
+  const markedWhileDisabled = (disabledState?.preview?.parity ?? []).filter(v => v != null).length;
+  record(markedWhileDisabled === 0,
+    `  [demo] ${markedWhileDisabled} rows kept parity markers while disabled`);
+  record(countDemoTinted(disabledState) === 0,
+    `  [demo] ${countDemoTinted(disabledState)} rows stayed tinted while disabled`);
+
+  record(reEnabledState?.preview?.disabled === false,
+    '  [demo] re-enable did not clear the disabled gate');
+  record(countDemoTinted(reEnabledState) === countDemoTinted(baseline),
+    `  [demo] tinted row count changed after disable/re-enable: ${countDemoTinted(baseline)} -> ${countDemoTinted(reEnabledState)}`);
+
+  return { pass, failCount };
+}
+
+/** Drives the demo through boot, slider change, disable, and re-enable. */
+async function runDemoPhase(driver, engine, args) {
+  const label = engine === 'chrome' ? 'Chrome' : 'Firefox';
+  await driver.navigate(demoUrl());
+  // The preview iframe is lazily loaded; bring it into view so it boots.
+  await driver.evaluate(`(() => { const f = document.getElementById('demo-preview'); if (f) f.scrollIntoView(); })()`);
+  const ready = await waitForDemo(engine, driver, `${label} demo boot`, demoReady);
+  process.stdout.write('  demo: runtime booted and applied the default preset\n');
+
+  const baseline = ready;
+
+  // Slider change: even-row tint 8% -> DEMO_SLIDER_EVEN%.
+  await driver.evaluate(`(() => {
+    const el = document.getElementById('demo-even');
+    el.value = '${DEMO_SLIDER_EVEN}';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  const sliderState = await waitForDemo(
+    engine, driver, `${label} demo slider`,
+    (s) => s.preview.vars['--zs-even-mix'] === `${DEMO_SLIDER_EVEN}%`,
+  );
+
+  // Disable gate.
+  await driver.evaluate(`(() => {
+    const el = document.getElementById('demo-enabled');
+    el.checked = false;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const disabledState = await waitForDemo(
+    engine, driver, `${label} demo disable`,
+    (s) => s.preview.disabled === true,
+  );
+
+  // Standard-style restoration: re-enable.
+  await driver.evaluate(`(() => {
+    const el = document.getElementById('demo-enabled');
+    el.checked = true;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const reEnabledState = await waitForDemo(
+    engine, driver, `${label} demo re-enable`,
+    (s) => s.preview.disabled === false && s.preview.vars['--zs-even-mix'] === `${DEMO_SLIDER_EVEN}%`,
+  );
+
+  return { baseline, sliderState, disabledState, reEnabledState };
+}
+
+/** Prints the demo phase summary. Pure reporting over verifyDemo. */
+function reportDemo(states) {
+  const failures = [];
+  const { pass, failCount } = verifyDemo(states, failures);
+  process.stdout.write(`  demo checks: ${pass} pass, ${failCount} fail\n`);
+  if (failures.length > 0) process.stdout.write(`  demo failures:\n${failures.join('\n')}\n`);
+  return { pass, failCount, failures };
+}
+
 /**
  * Runs every assertion against every captured state and prints the summary.
  * Pure: no driver interaction, so it can be unit-tested independently.
@@ -1117,7 +1367,16 @@ async function runEngine(engine, args) {
     await waitForContentScript(driver, label);
     await driver.navigate(fixtureUrl());
     const states = await collectStates(driver, engine, args);
-    return reportResults(engine, states);
+    const fixture = reportResults(engine, states);
+    if (args.demo) {
+      const demoStates = await runDemoPhase(driver, engine, args);
+      const demo = reportDemo(demoStates);
+      return {
+        pass: fixture.pass + demo.pass,
+        failCount: fixture.failCount + demo.failCount,
+      };
+    }
+    return fixture;
   } finally {
     await driver.stop();
     activeDriver = null;
@@ -1141,6 +1400,11 @@ async function runEngines(engines, args, index = 0) {
 }
 
 async function main() {
+  if (process.env.README_SCREENSHOTS === '1') {
+    await generateReadmeScreenshots();
+    return;
+  }
+
   const args = parseArgs(process.argv.slice(2));
   for (const engine of args.engines) {
     if (engine !== 'chrome' && engine !== 'firefox') fail(`unknown engine: ${engine}`);
@@ -1153,11 +1417,64 @@ async function main() {
 
   process.stdout.write(`visual-checks: ${versions()}\n`);
   process.stdout.write(`fixture: ${FIXTURE}\n`);
+  if (args.demo) process.stdout.write(`demo: ${DEMO}\n`);
 
   const anyFail = await runEngines(args.engines, args);
 
   process.stdout.write(`\n${anyFail ? 'FAILURES detected' : 'All checks passed'}\n`);
   process.exit(anyFail ? 1 : 0);
+}
+
+async function generateReadmeScreenshots() {
+  const extensionPath = path.join(ROOT, 'dist', 'chrome');
+  if (!fs.existsSync(path.join(extensionPath, 'manifest.json'))) {
+    fail('Chrome build is missing; run `npm run build` first.');
+  }
+  const chrome = resolveTool('CHROME_PATH', 'google-chrome');
+  const output = path.join(ROOT, 'docs', 'assets');
+  fs.mkdirSync(output, { recursive: true });
+
+  const fixture = new ChromeDriver(chrome);
+  try {
+    await fixture.start();
+    await fixture.setViewport(1440, 900);
+    await fixture.navigate(pathToFileURL(path.join(ROOT, 'tests', 'fixtures', 'readme-visuals.html')).href);
+    const states = await fixture.evaluate(`(() => [...document.querySelectorAll('iframe')].map(frame => {
+      const doc = frame.contentDocument;
+      if (!doc?.querySelector('#second')) return { loaded: false };
+      const even = doc.querySelector('#second');
+      const disabled = frame.dataset.enabled === 'false';
+      return { loaded: true, disabled, gate: doc.documentElement.dataset.zsDisabled,
+        parity: even.dataset.zsParity, image: getComputedStyle(even).backgroundImage };
+    }))()`);
+    const ready = states.length === 4 && states.every(state => state.loaded && (
+      state.disabled ? state.gate === 'true' :
+        state.parity === 'even' && state.image.includes('gradient')
+    ));
+    if (!ready) fail(`screenshot fixture state mismatch: ${JSON.stringify(states)}`);
+    const composite = path.join(output, 'before-after.png');
+    await fixture.screenshot(composite);
+    process.stdout.write(`Wrote ${path.relative(ROOT, composite)}\n`);
+  } finally {
+    await fixture.stop();
+  }
+
+  const popup = new ChromeDriver(chrome, { extensionPath });
+  try {
+    await popup.start();
+    await popup.setViewport(400, 850);
+    const id = crypto.createHash('sha256').update(extensionPath).digest('hex')
+      .slice(0, 32).replace(/./g, digit => String.fromCharCode(97 + Number.parseInt(digit, 16)));
+    await popup.navigate(`chrome-extension://${id}/popup.html`);
+    if (await popup.evaluate('document.title') !== 'Zebra Stripes') {
+      fail('Chrome blocked the unpacked extension popup. Set CHROME_PATH to a Chromium binary that permits --load-extension.');
+    }
+    const screenshot = path.join(output, 'settings-popup.png');
+    await popup.screenshot(screenshot);
+    process.stdout.write(`Wrote ${path.relative(ROOT, screenshot)}\n`);
+  } finally {
+    await popup.stop();
+  }
 }
 
 function versions() {
@@ -1211,6 +1528,12 @@ module.exports = {
   verifyHover,
   reportResults,
   probeFor,
+  // Standalone demo phase seams
+  verifyDemo,
+  countDemoTinted,
+  demoReady,
+  probeForDemo,
+  ZSConfig,
   VisualCheckError,
   REQUIRED_TABLES,
 };

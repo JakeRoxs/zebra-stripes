@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Zebra Stripes README screenshots</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 36px; background: #eef1f5; color: #17202b; font: 16px/1.4 system-ui, sans-serif; }
+    h1 { margin: 0 0 8px; font-size: 30px; }
+    .lede { margin: 0 0 24px; color: #576575; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    article { overflow: hidden; border: 1px solid #c8d1dc; border-radius: 12px; background: white; }
+    article h2 { margin: 0; padding: 12px 16px; font-size: 15px; }
+    article[data-theme="dark"] { border-color: #3d444d; background: #151b23; color: #e6edf3; }
+    iframe { display: block; width: 100%; height: 256px; border: 0; }
+  </style>
+</head>
+<body>
+  <h1>Same table. Four ways to read it.</h1>
+  <p class="lede">Zebra Stripes adds subtle, theme-aware row cues while keeping the page's own colors.</p>
+  <section class="grid" aria-label="Before and after, in light and dark themes">
+    <article><h2>Light · Disabled</h2><iframe title="Light theme without stripes" data-theme="light" data-enabled="false"></iframe></article>
+    <article><h2>Light · Enabled</h2><iframe title="Light theme with stripes" data-theme="light" data-enabled="true"></iframe></article>
+    <article data-theme="dark"><h2>Dark · Disabled</h2><iframe title="Dark theme without stripes" data-theme="dark" data-enabled="false"></iframe></article>
+    <article data-theme="dark"><h2>Dark · Enabled</h2><iframe title="Dark theme with stripes" data-theme="dark" data-enabled="true"></iframe></article>
+  </section>
+  <script>
+    const tableRows = `
+      <tr data-zs-parity="odd"><td>1042</td><td>Alex</td><td>High</td><td>In progress</td></tr>
+      <tr id="second" data-zs-parity="even"><td>1043</td><td>Morgan</td><td>Normal</td><td>Open</td></tr>
+      <tr data-zs-parity="odd"><td>1044</td><td>Taylor</td><td>Low</td><td>Resolved</td></tr>
+      <tr data-zs-parity="even"><td>1045</td><td>Jamie</td><td>High</td><td>Open</td></tr>`;
+    for (const frame of document.querySelectorAll('iframe')) {
+      const dark = frame.dataset.theme === 'dark';
+      const enabled = frame.dataset.enabled === 'true';
+      const config = JSON.stringify({
+        globalEnabled: enabled,
+        default: { evenMix: 10, hoverMix: 18, hoverOutline: false },
+        sites: {},
+      });
+      frame.srcdoc = `<!doctype html>
+        <html lang="en" data-zs-theme="${dark ? 'dark' : 'light'}"
+          style="--color-canvas-default:${dark ? '#151b23' : '#ffffff'};--color-fg-default:${dark ? '#e6edf3' : '#1f2328'}">
+        <head><meta charset="utf-8"><link rel="stylesheet" href="../../content.css">
+        <style>
+          body{margin:0;padding:14px;background:var(--color-canvas-default);color:var(--color-fg-default);font:14px/1.4 system-ui,sans-serif}
+          table{width:100%;border-collapse:collapse}
+          th,td{padding:11px 10px;border-bottom:1px solid ${dark ? '#3d444d' : '#d1d9e0'};text-align:left}
+          th{font-size:12px;color:${dark ? '#aeb8c3' : '#59636e'};font-weight:600}
+          td:first-child{font-variant-numeric:tabular-nums}
+        </style></head>
+        <body><main><table><thead><tr><th>Ticket</th><th>Owner</th><th>Priority</th><th>Status</th></tr></thead><tbody>${tableRows}</tbody></table></main>
+        <script>
+          window.chrome={storage:{sync:{get(_keys,callback){callback({zsConfigV1:${config}})}},onChanged:{addListener(){}}}};
+        <\/script>
+        <script src="../../shared/config.js"><\/script><script src="../../content.js"><\/script></body></html>`;
+    }
+  </script>
+</body>
+</html>

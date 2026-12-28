@@ -14,6 +14,21 @@ adding subtle, alternating row colors to tables inside a page's `<main>` element
 or an accessible `[role="main"]` landmark. The stripes are tinted from the
 site's own theme colors, so they blend in instead of clashing with the page.
 
+It started as a small quality-of-life improvement for a colleague who preferred
+alternating row colors when working with large tables. That idea grew into a
+theme-aware extension with per-site settings.
+
+Try the [interactive demo](https://jakeroxs.github.io/zebra-stripes/) without
+installing the extension.
+
+<p align="center">
+  <a href="docs/assets/before-after.png"><img src="docs/assets/before-after.png" width="900" alt="The same ticket table in light and dark themes, with striping disabled on the left and enabled on the right." /></a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/settings-popup.png" width="320" alt="Zebra Stripes settings popup with global controls, tint sliders, preview, and per-site options." />
+</p>
+
 ## Features
 
 - Alternating row colors for table body rows, tinted from the page's own
@@ -83,67 +98,24 @@ Zebra Stripes is licensed under the [MIT License](LICENSE).
 
 ## For maintainers
 
-From the repository root on Linux or Windows, use Node.js 24 or later (with
-npm). No `npm install` or separate compilation step is needed.
-
 ```bash
-npm run build
-npm run build:firefox
+npm run build           # Chrome
+npm run build:firefox   # Firefox
 npm test
-```
-
-These builds stage Chrome in `dist/chrome` and Firefox in `dist/firefox`.
-The build and test commands are also available in VS Code under **Terminal →
-Run Task**. CI tests and packages both browser targets on Linux and Windows.
-
-To build both browser targets and create unsigned ZIPs in `dist/release/`,
-run:
-
-```bash
+npm run visual:check
 npm run package
+npm run readme:screenshots
 ```
 
-Use `npm run release:prepare` to run tests before packaging. All of these
-commands work with Node.js and npm alone.
+Requires Node.js 24+ and npm; no `npm install` is needed. Builds stage into
+`dist/`, tests run with Node's built-in test runner, and `npm run package`
+creates unsigned store ZIPs. Regenerate the README images with
+`npm run readme:screenshots` (set `CHROME_PATH` if your Chrome binary does not
+allow temporary unpacked extensions).
 
-Before submitting a release, run `npm run visual:check` with both browsers
-and follow the [installed extension smoke test](docs/visual-regression.md#installed-extension-smoke-test).
-The automated rendering checks simulate extension storage.
-
-Loading the Chrome build for development: open `chrome://extensions`, enable
-**Developer mode**, click **Load unpacked**, and select the `dist/chrome`
-directory.
-
-To temporarily load the Firefox build, open
-`about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and
-select `dist/firefox/manifest.json`. Firefox removes temporary add-ons on
-restart. The **Temporary Extensions** card in `about:debugging` is only the
-debugger entry; it is not the extension's toolbar menu. In a normal tab, open
-Firefox's **Extensions** (puzzle-piece) menu, use the menu beside **Zebra
-Stripes** to choose **Pin to Toolbar**, then click the pinned icon to open the
-popup. Firefox-specific build settings come from `config/firefox.json`.
-
-For Firefox installed as a Flatpak, prefer loading the packaged Firefox ZIP
-instead of the manifest file: the Flatpak file portal may expose the selected
-manifest without its sibling popup and icon assets. Run `npm run package`, then
-select `dist/release/zebra-stripes-firefox-<version>.zip` in **Load Temporary
-Add-on**.
-
-For Firefox for Android, connect a device with USB debugging enabled and turn
-on **Remote debugging via USB** in Firefox's Developer Tools settings. With
-`adb` installed and the device authorized (`adb devices` shows it), run:
-
-```
-npx --yes web-ext run --source-dir dist/firefox --target firefox-android --android-device emulator-5554 --firefox-apk org.mozilla.firefox
-```
-
-Replace `emulator-5554` with your device's serial from `adb devices`. Use the
-Android Firefox package installed on the device in `--firefox-apk` (for
-example, `org.mozilla.fennec_fdroid` for Fennec F-Droid). This installs a
-temporary test add-on; it is not the AMO release package.
-
-See the [maintainer release guide](docs/releasing.md) and the
-[table rendering fixture guide](docs/table-rendering-fixture.md).
+See the [development guide](docs/development.md) for detailed browser setup,
+Firefox Flatpak/Fennec testing, visual validation, and packaging. The
+[release guide](docs/releasing.md) covers store submissions.
 
 [chrome-badge]: https://img.shields.io/badge/Chrome%20Web%20Store-Add%20to%20Chrome-1A73E8?style=for-the-badge&logo=googlechrome&logoColor=white
 [chrome-store]: https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc

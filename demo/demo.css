@@ -1,0 +1,174 @@
+/*
+ * Demo chrome only. Namespaced with `--demo-*` so it never collides with the
+ * extension's `--zs-*` variables, which live in the repository-root
+ * content.css and are loaded only inside the preview iframe.
+ *
+ * The outer page deliberately does not link content.css: the extension's
+ * stylesheet must not reach the demo chrome, only the preview realm.
+ */
+
+:root {
+  --demo-bg: #f6f8fa;
+  --demo-card: #ffffff;
+  --demo-fg: #1f2328;
+  --demo-muted: #59636e;
+  --demo-border: #d1d9e0;
+  --demo-accent: #0969da;
+  --demo-radius: 10px;
+}
+
+:root[data-zs-theme="dark"] {
+  --demo-bg: #0d1117;
+  --demo-card: #151b23;
+  --demo-fg: #e6edf3;
+  --demo-muted: #9198a1;
+  --demo-border: #3d444d;
+  --demo-accent: #4493f8;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--demo-bg);
+  color: var(--demo-fg);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .875em;
+}
+
+.demo-hero {
+  border-bottom: 1px solid var(--demo-border);
+  background: var(--demo-card);
+}
+
+.demo-hero-inner,
+.demo-main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.demo-hero-inner { padding-top: 2rem; padding-bottom: 1.5rem; }
+
+.demo-hero h1 { margin: 0 0 .25rem; font-size: 1.6rem; }
+
+.demo-tagline { margin: 0 0 .5rem; color: var(--demo-muted); }
+
+.demo-sub { margin: 0 0 1rem; max-width: 46rem; }
+
+.demo-links { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
+
+.demo-links a { color: var(--demo-accent); }
+
+.demo-main { padding-top: 1.5rem; padding-bottom: 2rem; }
+
+.demo-controls,
+.demo-preview,
+.demo-examples {
+  margin-bottom: 2rem;
+  padding: 1.25rem;
+  border: 1px solid var(--demo-border);
+  border-radius: var(--demo-radius);
+  background: var(--demo-card);
+}
+
+.demo-controls h2,
+.demo-preview h2,
+.demo-examples h2 { margin: 0 0 .5rem; font-size: 1.05rem; }
+
+.demo-note { margin: 0 0 1rem; color: var(--demo-muted); font-size: .875rem; }
+
+.demo-field { margin-bottom: 1rem; }
+
+.demo-field label { display: block; margin-bottom: .35rem; font-weight: 600; }
+
+.demo-field output {
+  font-weight: 400;
+  color: var(--demo-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.demo-field input[type="range"] { width: 100%; max-width: 22rem; }
+
+.demo-field select {
+  padding: .35rem .5rem;
+  border: 1px solid var(--demo-border);
+  border-radius: 6px;
+  background: var(--demo-bg);
+  color: var(--demo-fg);
+  font: inherit;
+}
+
+.demo-field--toggle { display: flex; align-items: center; gap: .75rem; }
+
+.demo-field--toggle label { margin-bottom: 0; }
+
+.demo-field--toggle input[type="checkbox"] { width: 1.1rem; height: 1.1rem; }
+
+.demo-field--actions { display: flex; }
+
+.demo-field--actions button {
+  padding: .5rem 1rem;
+  border: 1px solid var(--demo-border);
+  border-radius: 6px;
+  background: var(--demo-bg);
+  color: var(--demo-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.demo-field--actions button:hover { border-color: var(--demo-accent); }
+
+.demo-hint { margin: .35rem 0 0; color: var(--demo-muted); font-size: .8125rem; }
+
+.demo-readout { margin: 0 0 .35rem; font-size: .875rem; }
+
+.demo-status { margin: 0; min-height: 1.25rem; color: var(--demo-muted); font-size: .8125rem; }
+
+.demo-frame-wrap {
+  border: 1px solid var(--demo-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--demo-bg);
+}
+
+#demo-preview {
+  display: block;
+  width: 100%;
+  height: 32rem;
+  border: 0;
+}
+
+.demo-examples-list { margin: 0; }
+
+.demo-examples-list dt { font-weight: 600; margin-top: .75rem; }
+
+.demo-examples-list dd { margin: .15rem 0 0; color: var(--demo-muted); font-size: .875rem; }
+
+.demo-footer {
+  border-top: 1px solid var(--demo-border);
+  background: var(--demo-card);
+}
+
+.demo-footer p {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1.25rem;
+  color: var(--demo-muted);
+  font-size: .875rem;
+}
+
+@media (max-width: 40rem) {
+  .demo-hero-inner, .demo-main { padding-left: 1rem; padding-right: 1rem; }
+  .demo-controls, .demo-preview, .demo-examples { padding: 1rem; }
+  #demo-preview { height: 26rem; }
+  .demo-field input[type="range"] { max-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

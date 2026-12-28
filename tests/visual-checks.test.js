@@ -9,8 +9,10 @@
  * binary, geckodriver, or Chrome DevTools process is ever launched.
  *
  * Covered: CLI parsing, bounded poll semantics, fixture-integrity failure,
- * the assertion registry (runChecks), and the extracted verification paths
- * (countTinted, verifyRestorationStates, verifyHover, reportResults).
+ * the assertion registry (runChecks), the extracted verification paths
+ * (countTinted, verifyRestorationStates, verifyHover, reportResults), and the
+ * standalone demo phase seams (demoReady, countDemoTinted, verifyDemo,
+ * probeForDemo).
  */
 
 const { test, describe } = require('node:test');
@@ -29,6 +31,11 @@ const {
   verifyHover,
   reportResults,
   probeFor,
+  verifyDemo,
+  countDemoTinted,
+  demoReady,
+  probeForDemo,
+  ZSConfig,
   VisualCheckError,
   REQUIRED_TABLES,
 } = require(VC_PATH);
@@ -131,6 +138,49 @@ function deepMerge(target, source) {
   return out;
 }
 
+/** A demo preview realm snapshot as the demo probe would return it. */
+function demoPreview(overrides = {}) {
+  return deepMerge({
+    found: true,
+    theme: 'light',
+    disabled: false,
+    vars: {
+      '--zs-even-mix': '8%',
+      '--zs-hover-mix': '16%',
+      '--zs-hover-even-mix': '16%',
+      '--zs-even-alpha': '0.08',
+      '--zs-hover-alpha': '0.16',
+      '--zs-hover-even-alpha': '0.16',
+    },
+    parity: ['odd', 'even', 'odd', 'even', 'odd', 'even', 'odd', 'even'],
+    tinted: [false, true, false, true, false, true, false, true],
+    nativeStripes: null,
+  }, overrides);
+}
+
+/** The four demo phase snapshots verifyDemo expects. */
+function demoStates(overrides = {}) {
+  const wrap = (preview) => ({ found: true, status: null, readout: null, controls: {}, preview });
+  const baseline = demoPreview();
+  return {
+    baseline: wrap(baseline),
+    sliderState: wrap(demoPreview({
+      vars: { '--zs-even-mix': '20%', '--zs-hover-mix': '24%', '--zs-hover-even-mix': '28%' },
+    })),
+    disabledState: wrap(demoPreview({
+      disabled: true,
+      // teardownParity clears the markers, so the probe reports nulls.
+      parity: [null, null, null, null, null, null, null, null],
+      tinted: [false, false, false, false, false, false, false, false],
+      vars: { '--zs-even-mix': '0%', '--zs-hover-mix': '0%', '--zs-hover-even-mix': '0%' },
+    })),
+    reEnabledState: wrap(demoPreview({
+      vars: { '--zs-even-mix': '20%', '--zs-hover-mix': '24%', '--zs-hover-even-mix': '28%' },
+    })),
+    ...overrides,
+  };
+}
+
 /** Capture stdout writes for the duration of fn. */
 function captureStdout(fn) {
   const writes = [];
@@ -156,6 +206,11 @@ describe('module surface', () => {
     assert.equal(typeof verifyHover, 'function');
     assert.equal(typeof reportResults, 'function');
     assert.equal(typeof probeFor, 'function');
+    assert.equal(typeof verifyDemo, 'function');
+    assert.equal(typeof countDemoTinted, 'function');
+    assert.equal(typeof demoReady, 'function');
+    assert.equal(typeof probeForDemo, 'function');
+    assert.equal(typeof ZSConfig, 'object');
     assert.equal(typeof VisualCheckError, 'function');
     assert.ok(Array.isArray(REQUIRED_TABLES));
     // No driver classes or orchestrator internals leak out.
@@ -163,6 +218,9 @@ describe('module surface', () => {
     assert.equal(VC.FirefoxDriver, undefined);
     assert.equal(VC.runEngine, undefined);
     assert.equal(VC.main, undefined);
+    assert.equal(VC.runDemoPhase, undefined);
+    assert.equal(VC.reportDemo, undefined);
+    assert.equal(VC.waitForDemo, undefined);
   });
 
   test('VisualCheckError is a proper Error subclass with a stable name', () => {
@@ -242,6 +300,33 @@ describe('parseArgs', () => {
   test('--screenshots flag sets screenshots', () => {
     const args = parseArgs(['--screenshots']);
     assert.equal(args.screenshots, true);
+    restoreEnv();
+  });
+
+  test('the demo phase is on by default', () => {
+    delete process.env.VISUAL_CHECK_DEMO;
+    const args = parseArgs([]);
+    assert.equal(args.demo, true);
+    restoreEnv();
+  });
+
+  test('VISUAL_CHECK_DEMO=0 disables the demo phase', () => {
+    process.env.VISUAL_CHECK_DEMO = '0';
+    const args = parseArgs([]);
+    assert.equal(args.demo, false);
+    restoreEnv();
+  });
+
+  test('--no-demo disables the demo phase', () => {
+    const args = parseArgs(['--no-demo']);
+    assert.equal(args.demo, false);
+    restoreEnv();
+  });
+
+  test('--no-demo takes precedence over VISUAL_CHECK_DEMO=1', () => {
+    process.env.VISUAL_CHECK_DEMO = '1';
+    const args = parseArgs(['--no-demo']);
+    assert.equal(args.demo, false);
     restoreEnv();
   });
 
@@ -612,6 +697,196 @@ describe('reportResults', () => {
       assert.equal(r.failures.length, 0);
       assert.equal(r.failCount, 0);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Standalone demo phase: pure validation seams
+// ---------------------------------------------------------------------------
+
+describe('demoReady', () => {
+  test('a booted preview with alternating parity is ready', () => {
+    assert.equal(demoReady({ preview: demoPreview() }), true);
+  });
+
+  test('a missing preview is not ready', () => {
+    assert.equal(demoReady({ preview: { found: false, parity: [], disabled: false } }), false);
+  });
+
+  test('a preview still gated disabled is not ready', () => {
+    assert.equal(demoReady({ preview: demoPreview({ disabled: true }) }), false);
+  });
+
+  test('fewer than two visible rows is not ready', () => {
+    assert.equal(demoReady({ preview: demoPreview({ parity: ['odd'] }) }), false);
+  });
+
+  test('unassigned parity markers are not ready', () => {
+    assert.equal(demoReady({ preview: demoPreview({ parity: [null, null] }) }), false);
+  });
+
+  test('a null snapshot is not ready', () => {
+    assert.equal(demoReady(null), false);
+    assert.equal(demoReady(undefined), false);
+  });
+});
+
+describe('countDemoTinted', () => {
+  test('counts gradient-tinted rows in the demo preview', () => {
+    assert.equal(countDemoTinted({ preview: demoPreview() }), 4);
+  });
+
+  test('returns 0 when the preview is missing', () => {
+    assert.equal(countDemoTinted({ preview: { found: false } }), 0);
+  });
+
+  test('returns 0 for a state without a preview', () => {
+    assert.equal(countDemoTinted({}), 0);
+    assert.equal(countDemoTinted(undefined), 0);
+  });
+});
+
+describe('verifyDemo', () => {
+  test('healthy demo states pass all fourteen checks', () => {
+    const failures = [];
+    const r = verifyDemo(demoStates(), failures);
+    assert.equal(r.failCount, 0, `failures: ${JSON.stringify(failures)}`);
+    assert.equal(r.pass, 14);
+    assert.deepEqual(failures, []);
+  });
+
+  test('a missing preview fails once and short-circuits', () => {
+    const failures = [];
+    const states = demoStates();
+    states.baseline.preview = { found: false, parity: [], tinted: [] };
+    const r = verifyDemo(states, failures);
+    assert.equal(r.failCount, 1);
+    assert.equal(r.pass, 0);
+    assert.match(failures[0], /preview iframe was not found/);
+  });
+
+  test('booting with the disabled gate set fails the boot check', () => {
+    const failures = [];
+    const states = demoStates();
+    states.baseline.preview.disabled = true;
+    const r = verifyDemo(states, failures);
+    assert.equal(r.failCount, 1);
+    assert.ok(failures.some(m => /booted with the disabled gate set/.test(m)));
+  });
+
+  test('parity that does not alternate is reported with the observed sequence', () => {
+    const failures = [];
+    const states = demoStates();
+    states.baseline.preview.parity = ['odd', 'odd', 'even'];
+    const r = verifyDemo(states, failures);
+    assert.ok(r.failCount >= 1);
+    assert.ok(failures.some(m => /did not alternate parity/.test(m)));
+    assert.ok(failures.some(m => /odd, odd, even/.test(m)));
+  });
+
+  test('an untinted even-parity row fails the tint polarity check', () => {
+    const failures = [];
+    const states = demoStates();
+    states.baseline.preview.tinted[1] = false;
+    const r = verifyDemo(states, failures);
+    assert.ok(failures.some(m => /even-parity rows are not tinted/.test(m)));
+  });
+
+  test('a tinted odd-parity row fails the tint polarity check', () => {
+    const failures = [];
+    const states = demoStates();
+    states.baseline.preview.tinted[0] = true;
+    const r = verifyDemo(states, failures);
+    assert.ok(failures.some(m => /odd-parity rows are tinted/.test(m)));
+  });
+
+  test('rendered even-mix drift reports the configured value', () => {
+    const failures = [];
+    const states = demoStates();
+    states.baseline.preview.vars['--zs-even-mix'] = '9%';
+    const r = verifyDemo(states, failures);
+    assert.ok(failures.some(m => /rendered --zs-even-mix is "9%"/.test(m)));
+    assert.ok(failures.some(m => /expected "8%"/.test(m)));
+  });
+
+  test('rendered hover-mix drift reports the configured value', () => {
+    const failures = [];
+    const states = demoStates();
+    states.baseline.preview.vars['--zs-hover-mix'] = '12%';
+    const r = verifyDemo(states, failures);
+    assert.ok(failures.some(m => /rendered --zs-hover-mix is "12%"/.test(m)));
+    assert.ok(failures.some(m => /expected "16%"/.test(m)));
+  });
+
+  test('a slider change that never reached the preview is reported', () => {
+    const failures = [];
+    const states = demoStates();
+    states.sliderState.preview.vars['--zs-even-mix'] = '8%';
+    const r = verifyDemo(states, failures);
+    assert.ok(r.failCount >= 1);
+    assert.ok(failures.some(m => /slider change did not reach the preview/.test(m)));
+  });
+
+  test('a hover floor below the configured offset is reported', () => {
+    const failures = [];
+    const states = demoStates();
+    // evenMix 20 -> floor 24; a stale 16% render must fail.
+    states.sliderState.preview.vars['--zs-hover-mix'] = '16%';
+    const r = verifyDemo(states, failures);
+    assert.ok(failures.some(m => /hover floor mismatch after slider change/.test(m)));
+    assert.ok(failures.some(m => /expected 24%/.test(m)));
+  });
+
+  test('the disable toggle that never reached the preview is reported', () => {
+    const failures = [];
+    const states = demoStates();
+    states.disabledState.preview.disabled = false;
+    const r = verifyDemo(states, failures);
+    assert.ok(failures.some(m => /disable toggle did not reach the preview/.test(m)));
+  });
+
+  test('parity markers surviving the disabled gate are reported', () => {
+    const failures = [];
+    const states = demoStates();
+    states.disabledState.preview.parity = ['odd', 'even'];
+    states.disabledState.preview.tinted = [false, true];
+    const r = verifyDemo(states, failures);
+    assert.ok(failures.some(m => /2 rows kept parity markers while disabled/.test(m)));
+    assert.ok(failures.some(m => /1 rows stayed tinted while disabled/.test(m)));
+  });
+
+  test('re-enable that does not restore the tint count is reported', () => {
+    const failures = [];
+    const states = demoStates();
+    states.reEnabledState.preview.tinted = [false, false, false, false, false, false, false, false];
+    const r = verifyDemo(states, failures);
+    assert.ok(failures.some(m => /tinted row count changed after disable\/re-enable: 4 -> 0/.test(m)));
+  });
+
+  test('missing snapshots do not crash verification (optional chaining)', () => {
+    const failures = [];
+    const states = demoStates();
+    delete states.sliderState;
+    assert.doesNotThrow(() => verifyDemo(states, failures));
+    assert.ok(failures.length > 0);
+  });
+});
+
+describe('probeForDemo', () => {
+  test('chrome probe is wrapped in an IIFE expression', () => {
+    const p = probeForDemo('chrome');
+    assert.ok(p.startsWith('(function(){'));
+    assert.ok(p.includes("getElementById('demo-preview')"));
+  });
+
+  test('firefox probe is a bare script body with top-level return', () => {
+    const p = probeForDemo('firefox');
+    assert.ok(!p.startsWith('(function(){'));
+    assert.ok(p.includes('return result;'));
+  });
+
+  test('unknown engine falls back to the gecko body', () => {
+    assert.equal(probeForDemo('unknown'), probeForDemo('firefox'));
   });
 });
 

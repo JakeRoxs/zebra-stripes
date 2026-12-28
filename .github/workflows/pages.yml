@@ -1,0 +1,89 @@
+---
+name: Pages
+
+# Deploys the standalone interactive demo (demo/) to GitHub Pages at
+# https://jakeroxs.github.io/zebra-stripes/.
+#
+# Deployment layout: the contents of demo/ are staged at the site root, and
+# the three shared extension runtime files are placed at root-relative
+# paths, so root-relative references from index.html and from the
+# about:srcdoc preview realm resolve identically:
+#   shared/config.js, content.js, content.css
+#
+# The static copy needs no Jekyll build; configure-pages is not used.
+# Deploy runs only on the main branch.
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - 'demo/**'
+      - 'shared/config.js'
+      - 'content.js'
+      - 'content.css'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch: {}
+
+permissions: {}
+
+# Never cancel an in-flight deployment.
+concurrency:
+  group: pages-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Stage site
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Stage site files
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/shared _site/lib
+          cp demo/index.html demo/demo.css demo/demo.js demo/preview.js _site/
+          cp -a demo/lib/. _site/lib/
+          cp -a shared/config.js _site/shared/config.js
+          cp -a content.js content.css _site/
+          # Local demo paths are relative to demo/. The published page is at
+          # the project-site root, including the about:srcdoc base URL.
+          sed -i \
+            -e 's#../shared/config.js#shared/config.js#g' \
+            -e 's#../content.js#content.js#g' \
+            -e 's#../content.css#content.css#g' \
+            _site/index.html _site/lib/preview-template.js
+
+      - name: Upload Pages artifact
+        # v5.0.1
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          name: github-pages
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    # Deploy only when the triggering ref is the default branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      # deploy-pages fetches the github-pages artifact from this run;
+      # no download step is needed.
+      - name: Deploy
+        id: deployment
+        # v5.0.1
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" data-zs-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zebra Stripes — interactive demo</title>
+<meta name="description" content="Try Zebra Stripes without installing it. The demo runs the extension's real content script and stylesheet inside an isolated preview.">
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<header class="demo-hero">
+  <div class="demo-hero-inner">
+    <h1>Zebra Stripes</h1>
+    <p class="demo-tagline">Alternating row colors for tables — without installing anything.</p>
+    <p class="demo-sub">
+      This page runs the extension's actual <code>content.js</code> and
+      <code>content.css</code> inside an isolated preview realm. Change a
+      control and the real runtime re-applies it.
+    </p>
+    <nav class="demo-links" aria-label="Download and source">
+      <a href="https://chromewebstore.google.com/detail/zebra-stripes/kibpfhmgnhfbkpbfcjieknjemfemkmmc">Chrome Web Store</a>
+      <a href="https://addons.mozilla.org/en-US/firefox/addon/zebra-stripes-ext/">Firefox Add-ons</a>
+      <a href="https://github.com/JakeRoxs/zebra-stripes/">Source</a>
+    </nav>
+  </div>
+</header>
+
+<main class="demo-main">
+  <section class="demo-controls" aria-labelledby="demo-controls-heading">
+    <h2 id="demo-controls-heading">Extension settings</h2>
+    <p class="demo-note">
+      These are simulated settings scoped to this demo. They are stored under
+      a <code>zs-demo:</code> key and never touch the extension's real
+      <code>zsConfigV1</code> storage.
+    </p>
+
+    <div class="demo-field demo-field--toggle">
+      <label for="demo-enabled">Enable Zebra Stripes</label>
+      <input type="checkbox" id="demo-enabled" checked>
+    </div>
+
+    <div class="demo-field">
+      <label for="demo-even">Even row tint <output id="demo-even-value">8%</output></label>
+      <input type="range" id="demo-even" min="0" max="30" step="1" value="8">
+    </div>
+
+    <div class="demo-field">
+      <label for="demo-hover">Hover row tint <output id="demo-hover-value">16%</output></label>
+      <input type="range" id="demo-hover" min="12" max="40" step="1" value="16">
+      <p class="demo-hint" id="demo-hover-hint"></p>
+    </div>
+
+    <div class="demo-field demo-field--toggle">
+      <label for="demo-outline">Hover row outline</label>
+      <input type="checkbox" id="demo-outline" checked>
+    </div>
+
+    <div class="demo-field">
+      <label for="demo-theme">Theme</label>
+      <select id="demo-theme">
+        <option value="system" selected>System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </div>
+
+    <div class="demo-field demo-field--actions">
+      <button type="button" id="demo-reset">Reset to defaults</button>
+    </div>
+
+    <p class="demo-readout" id="demo-readout" role="status" aria-live="polite"></p>
+    <p class="demo-status" id="demo-status" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="demo-preview" aria-labelledby="demo-preview-heading">
+    <h2 id="demo-preview-heading">Live preview</h2>
+    <p class="demo-note">
+      Rendered by the extension's real scripts in an <code>about:srcdoc</code>
+      iframe. Installed extensions cannot match that URL, so the preview is
+      not double-applied.
+    </p>
+    <div class="demo-frame-wrap">
+      <iframe id="demo-preview" title="Zebra Stripes live preview" loading="lazy"></iframe>
+    </div>
+  </section>
+
+  <section class="demo-examples" aria-labelledby="demo-examples-heading">
+    <h2 id="demo-examples-heading">What the demo shows</h2>
+    <dl class="demo-examples-list">
+      <dt>Filtering</dt>
+      <dd>Hide rows client-side and visible rows still alternate. Parity is a
+      runtime attribute, not <code>nth-child()</code>, so hidden rows do not
+      shift the stripe.</dd>
+      <dt>Semantic colors</dt>
+      <dd>Status badges keep their own colors. The stripe is a translucent
+      overlay that never replaces a row's background.</dd>
+      <dt>Native striping</dt>
+      <dd>A site that already alternates its own colors is detected and left
+      alone; hover tint and outline still apply.</dd>
+      <dt>Custom surfaces</dt>
+      <dd>The tint samples each table's real computed surface and flips
+      polarity, so dark and light custom themes both stay readable.</dd>
+    </dl>
+  </section>
+</main>
+
+<footer class="demo-footer">
+  <p id="store-links">
+    Zebra Stripes is free and open source. Available for Chrome and Firefox.
+  </p>
+</footer>
+
+<script src="../shared/config.js"></script>
+<script src="lib/demo-storage.js"></script>
+<script src="lib/preview-template.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>

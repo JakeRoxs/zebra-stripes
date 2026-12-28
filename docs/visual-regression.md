@@ -17,10 +17,11 @@ regressions that mocked-DOM unit tests cannot see.
 ## Invocation
 
 ```sh
-npm run visual:check                 # both available engines
+npm run visual:check                 # fixture and demo, both available engines
 npm run visual:check -- --engine chrome
 npm run visual:check -- --engine firefox
 npm run visual:check -- --screenshots
+npm run visual:check -- --no-demo    # fixture only
 ```
 
 Pass flags after `--` so npm forwards them to the script. `--help` prints the
@@ -79,17 +80,27 @@ Computed-style assertions are preferred over golden screenshots.
 
 ## What it checks
 
-The harness evaluates **21 checks against 7 state snapshots** (light theme,
+The fixture phase evaluates **21 checks against 7 state snapshots** (light theme,
 focus-within, hover, dark theme, theme restored, disabled gate, re-enabled),
 printed as **147 evaluations**. Five cross-snapshot/state assertions are also
 counted separately (disabled/re-enabled control state, two theme-polarity
-comparisons, and tint-count restoration), so a clean run reports **152 pass**.
+comparisons, and tint-count restoration), so the fixture phase reports
+**152 pass**.
 Many per-snapshot checks early-return for a given snapshot by design — e.g. the
 hover tint only applies to the hover snapshot and the disabled-gate check only
 to the disabled snapshot. The 147 figure is the evaluation count, not the
 number of distinct rendering invariants. A separate **fixture-integrity guard**
 runs once per engine against the baseline snapshot and fails loudly if any
 required table is missing (see below).
+
+After the fixture, a separate **14-check demo phase** opens `demo/index.html`
+in the same browser engine. It verifies the real runtime booted inside the
+`about:srcdoc` preview, visible-row parity and tint polarity, rendered default
+mixes, slider-to-preview propagation and hover floor, the disabled gate and
+cleared markers, and tint restoration after re-enabling. It does not alter the
+fixture snapshots or expected values. The default clean total is therefore
+**166 pass** (152 fixture + 14 demo); use `--no-demo` or
+`VISUAL_CHECK_DEMO=0` to run the fixture phase only.
 
 - **Theme variables** are present on `:root` (`--zs-even-alpha`,
   `--zs-hover-alpha`, and the rest).
@@ -179,16 +190,16 @@ between runs.
 Recorded at the start of every run:
 
 ```
-Node v24.24.0
+Node v22.23.4
 Chrome Google Chrome 159.0.8154.112
 Firefox Mozilla Firefox 162.0.2
 geckodriver geckodriver 0.36.0 (a3d508507022 2025-02-24 15:57 +0000)
 ```
 
-Both engines passed the content script preflight and reported **152 pass,
-0 fail** for the interactive fixture. The
-fixture-integrity guard passed for both engines (147 per-snapshot evaluations
-plus 5 cross-snapshot/state assertions).
+On the recorded run, both engines passed the content-script preflight and
+reported **166 pass, 0 fail** (152 fixture + 14 demo). The fixture-integrity
+guard passed for both engines (147 per-snapshot evaluations plus 5
+cross-snapshot/state assertions).
 
 > Set `GECKODRIVER_PATH` if geckodriver is not on `PATH`. A Chrome-only run
 > needs no geckodriver.
